@@ -45,6 +45,7 @@ import { CalendarSheet } from './tour/sheets/CalendarSheet';
 import { DetailSheet } from './tour/sheets/DetailSheet';
 import { FilterSheet } from './tour/sheets/FilterSheet';
 import { MenuSheet } from './tour/sheets/MenuSheet';
+import { navigate as rootNavigate } from '../utils/navigationRef';
 import { PaxSheet } from './tour/sheets/PaxSheet';
 import { StepperSheet } from './tour/sheets/StepperSheet';
 
@@ -370,7 +371,12 @@ export default function HomeScreen({ navigation, route }: any) {
 
   // Profile handler
   const handleProfile = useCallback(() => {
-    navigation.navigate('MyProfile');
+    setMenuOpen(false);
+    if (navigation?.navigate) {
+      navigation.navigate('MyProfile');
+    } else {
+      rootNavigate('MyProfile', undefined);
+    }
   }, [navigation]);
 
   // Enquire handler

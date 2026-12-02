@@ -976,11 +976,12 @@ export default function PackageItineraryScreen({ navigation, route }: any) {
   }, [destination, guests, checkIn, checkOut, navigation]);
 
   const handleDownloadItinerary = useCallback(() => {
-    Alert.alert(
-      'Download Itinerary',
-      `Preparing PDF itinerary for "${packageTitle}".`
-    );
-  }, [packageTitle]);
+    navigation.navigate('ViewItineraryPdf', {
+      packageId: packageId || activeDetails?.id || itineraryData?.id,
+      packageData: activeDetails || itineraryData,
+      packageTitle: packageTitle,
+    });
+  }, [navigation, packageId, activeDetails, itineraryData, packageTitle]);
 
   const handleBookOnline = useCallback(() => {
     navigation.navigate('PackageBooking', {

@@ -150,35 +150,35 @@ const EXPLORE_CARDS_META: Array<{
   lib: 'mci' | 'feather';
   icon: string;
 }> = [
-  {
-    key: 'itinerary',
-    title: 'Itinerary',
-    subtitle: 'Your day-wise plan',
-    lib: 'mci',
-    icon: 'routes',
-  },
-  {
-    key: 'inclusion',
-    title: 'Inclusion',
-    subtitle: "What's included",
-    lib: 'feather',
-    icon: 'check-circle',
-  },
-  {
-    key: 'cancellation',
-    title: 'Cancellation',
-    subtitle: 'Terms & policies',
-    lib: 'feather',
-    icon: 'file-text',
-  },
-  {
-    key: 'exclusion',
-    title: 'Exclusion',
-    subtitle: "What's not included",
-    lib: 'feather',
-    icon: 'minus-circle',
-  },
-];
+    {
+      key: 'itinerary',
+      title: 'Itinerary',
+      subtitle: 'Your day-wise plan',
+      lib: 'mci',
+      icon: 'routes',
+    },
+    {
+      key: 'inclusion',
+      title: 'Inclusion',
+      subtitle: "What's included",
+      lib: 'feather',
+      icon: 'check-circle',
+    },
+    {
+      key: 'cancellation',
+      title: 'Cancellation',
+      subtitle: 'Terms & policies',
+      lib: 'feather',
+      icon: 'file-text',
+    },
+    {
+      key: 'exclusion',
+      title: 'Exclusion',
+      subtitle: "What's not included",
+      lib: 'feather',
+      icon: 'minus-circle',
+    },
+  ];
 
 export default function PackageDetailScreen({ navigation, route }: any) {
   const dispatch = useDispatch();
@@ -323,8 +323,8 @@ export default function PackageDetailScreen({ navigation, route }: any) {
           typeof day.plan === 'string'
             ? JSON.parse(day.plan || '[]')
             : Array.isArray(day.plan)
-            ? day.plan
-            : [];
+              ? day.plan
+              : [];
       } catch {
         planArray = [];
       }
@@ -348,8 +348,8 @@ export default function PackageDetailScreen({ navigation, route }: any) {
         const seasonCheck = p.seasonStr
           ? p.seasonStr
           : activeDetails?.season === 'On-season'
-          ? 'Season'
-          : 'OffSeason';
+            ? 'Season'
+            : 'OffSeason';
         const type = p.field;
 
         if (type === 'hotel') {
@@ -520,15 +520,15 @@ export default function PackageDetailScreen({ navigation, route }: any) {
     const itineraryPreview =
       itineraryDetails.length > 0
         ? itineraryDetails.map((day: any, idx: number) => {
-            const dayNum = day.day || idx + 1;
-            const title = stripHtmlText(day.title);
-            const desc = stripHtmlText(day.description);
-            const heading = title ? `Day ${dayNum}: ${title}` : `Day ${dayNum}`;
-            return desc ? `${heading} — ${desc}` : heading;
-          })
+          const dayNum = day.day || idx + 1;
+          const title = stripHtmlText(day.title);
+          const desc = stripHtmlText(day.description);
+          const heading = title ? `Day ${dayNum}: ${title}` : `Day ${dayNum}`;
+          return desc ? `${heading} — ${desc}` : heading;
+        })
         : isPackageDetailsLoading
-        ? ['Loading day-wise itinerary...']
-        : ['No day-wise itinerary available.'];
+          ? ['Loading day-wise itinerary...']
+          : ['No day-wise itinerary available.'];
 
     const inclusionsLines = htmlToLines(activeDetails?.inclusions);
     const exclusionLines = htmlToLines(activeDetails?.exclusions);
@@ -540,20 +540,20 @@ export default function PackageDetailScreen({ navigation, route }: any) {
         inclusionsLines.length > 0
           ? inclusionsLines
           : isPackageDetailsLoading
-          ? ['Loading inclusions...']
-          : ['No inclusions available.'],
+            ? ['Loading inclusions...']
+            : ['No inclusions available.'],
       cancellation:
         cancellationLines.length > 0
           ? cancellationLines
           : isPackageDetailsLoading
-          ? ['Loading terms & policies...']
-          : ['No policy details available.'],
+            ? ['Loading terms & policies...']
+            : ['No policy details available.'],
       exclusion:
         exclusionLines.length > 0
           ? exclusionLines
           : isPackageDetailsLoading
-          ? ['Loading exclusions...']
-          : ['No exclusions available.'],
+            ? ['Loading exclusions...']
+            : ['No exclusions available.'],
     };
 
     return EXPLORE_CARDS_META.map(meta => ({
@@ -578,19 +578,19 @@ export default function PackageDetailScreen({ navigation, route }: any) {
     } else {
       Alert.alert(
         'Package Search',
-        `Checking availability for ${guests} ${
-          guests === 1 ? 'Guest' : 'Guests'
+        `Checking availability for ${guests} ${guests === 1 ? 'Guest' : 'Guests'
         } (${fmtDate(checkIn)} - ${fmtDate(checkOut)}).`
       );
     }
   }, [destination, guests, checkIn, checkOut, navigation]);
 
   const handleDownloadItinerary = useCallback(() => {
-    Alert.alert(
-      'Download Itinerary',
-      `Preparing PDF itinerary for "${packageTitle}".`
-    );
-  }, [packageTitle]);
+    navigation.navigate('ViewItineraryPdf', {
+      packageId: packageId || activeDetails?.id,
+      packageData: activeDetails || item,
+      packageTitle: packageTitle,
+    });
+  }, [navigation, packageId, activeDetails, item, packageTitle]);
 
   const handleBookOnline = useCallback(() => {
     navigation.navigate('PackageBooking', {

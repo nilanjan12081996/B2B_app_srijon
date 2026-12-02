@@ -1,14 +1,6 @@
-# Environment Configuration Example
-# Copy this file to .env and configure your values
-
 # APP_ENV=development
 # API_URL=http://10.0.2.2:3001/api/vendor-api/app
 _API_URL=http://10.0.2.2:3001/api/
 _FILE_PATH=http://10.0.2.2:3001/images/
 API_URL=https://crm.srijontours.com/api/
 FILE_PATH=https://crm.srijontours.com/images/
-
-# Razorpay Payment Gateway Keys (Never commit actual secret keys)
-RAZORPAY_KEY_ID=
-RAZORPAY_KEY_SECRET=
-RAZORPAY_MERCHANT_ID=

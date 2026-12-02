@@ -1,20 +1,9 @@
 # OSX
+#
 .DS_Store
-.DS_Store?
-._*
-.Spotlight-V100
-.Trashes
 
-# Windows
-[Dd]esktop.ini
-Thumbs.db
-Thumbs.db:encryptable
-ehthumbs.db
-ehthumbs_vista.db
-*.stackdump
-$RECYCLE.BIN/
-
-# Xcode / iOS
+# Xcode
+#
 build/
 *.pbxuser
 !default.pbxuser
@@ -33,10 +22,11 @@ DerivedData
 *.xcuserstate
 **/.xcode.env.local
 
-# Android / IntelliJ
+# Android/IntelliJ
+#
 build/
-.idea/
-.gradle/
+.idea
+.gradle
 local.properties
 *.iml
 *.hprof
@@ -44,32 +34,20 @@ local.properties
 *.keystore
 !debug.keystore
 .kotlin/
-captures/
-*.apk
-*.aab
-*.dex
 
-# Generated Android bundle & assets (to avoid duplicate resource & stale debug cache)
-android/app/src/main/assets/index.android.bundle
-android/app/src/main/res/drawable-*/node_modules_*
-android/app/src/main/res/drawable-*/src_assets_*
-
-# Node.js / NPM / Yarn
+# node.js
+#
 node_modules/
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-lerna-debug.log*
-*.log
+npm-debug.log
+yarn-error.log
 
-# Editor & IDEs
-.vscode/
-*.swp
-*.swo
-*~
+# fastlane
+#
+# It is recommended to not store the screenshots in the git repo. Instead, use fastlane to re-generate the
+# screenshots whenever they are needed.
+# For more information about the recommended setup visit:
+# https://docs.fastlane.tools/best-practices/source-control/
 
-# Fastlane
 **/fastlane/report.xml
 **/fastlane/Preview.html
 **/fastlane/screenshots
@@ -78,17 +56,15 @@ lerna-debug.log*
 # Bundle artifact
 *.jsbundle
 
-# Ruby / Bundler / CocoaPods
-.bundle/
-/vendor/bundle/
+# Ruby / CocoaPods
 **/Pods/
+/vendor/bundle/
 
 # Temporary files created by Metro to check the health of the file watcher
 .metro-health-check*
 
-# Testing & TypeScript
+# testing
 /coverage
-*.tsbuildinfo
 
 # Yarn
 .yarn/*
@@ -98,12 +74,7 @@ lerna-debug.log*
 !.yarn/sdks
 !.yarn/versions
 
-# Environment variables & secrets (CRITICAL)
+# Environment variables
 .env
 .env.*
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
 !.env.example
-!env_example

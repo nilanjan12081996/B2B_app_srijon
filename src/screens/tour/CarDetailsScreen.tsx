@@ -34,6 +34,7 @@ import {
 } from '../../slice/tourSlice';
 import { FILE_PATH, getProfilePicUrl } from '../../utils/axiosConfig';
 import { getVendorDocuments, getVendorProfile } from '../../slice/authSlice';
+import { navigate as rootNavigate } from '../../utils/navigationRef';
 import { MenuSheet } from './sheets/MenuSheet';
 import {
   InputField,
@@ -2132,7 +2133,32 @@ export default function CarDetails({ navigation, route, onNavigate }: CarDetails
       <MenuSheet
         key="menu-sheet"
         visible={menuOpen}
+        favCount={0}
         onClose={() => setMenuOpen(false)}
+        onSaved={() => {
+          setMenuOpen(false);
+          if (navigation?.navigate) {
+            navigation.navigate('MyTrips');
+          } else {
+            rootNavigate('MyTrips', undefined);
+          }
+        }}
+        onProfile={() => {
+          setMenuOpen(false);
+          if (navigation?.navigate) {
+            navigation.navigate('MyProfile');
+          } else {
+            rootNavigate('MyProfile', undefined);
+          }
+        }}
+        onUtility={() => {
+          setMenuOpen(false);
+          if (navigation?.navigate) {
+            navigation.navigate('Utility');
+          } else {
+            rootNavigate('Utility', undefined);
+          }
+        }}
         navigation={navigation}
       />
     </SafeAreaView>

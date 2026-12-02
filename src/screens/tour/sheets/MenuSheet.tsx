@@ -40,35 +40,61 @@ export const MenuSheet = ({
   const handleProfile = () => {
     if (onProfile) {
       onProfile();
-    } else if (nav?.navigate) {
+      return;
+    }
+    if (nav?.navigate) {
       try {
         nav.navigate('MyProfile');
+        return;
       } catch (e) {
-        rootNavigate('MyProfile', undefined);
+        console.log('[MenuSheet] nav.navigate MyProfile error:', e);
       }
-    } else {
-      rootNavigate('MyProfile', undefined);
     }
+    try {
+      rootNavigate('MyProfile', undefined);
+      return;
+    } catch (e) {
+      console.log('[MenuSheet] rootNavigate MyProfile error:', e);
+    }
+    try {
+      rootNavigate('Profile', undefined);
+    } catch (e) {}
   };
 
   const handleSaved = () => {
     if (onSaved) {
       onSaved();
-    } else if (nav?.navigate) {
-      nav.navigate('MyTrips');
-    } else {
-      rootNavigate('MyTrips', undefined);
+      return;
     }
+    if (nav?.navigate) {
+      try {
+        nav.navigate('MyTrips');
+        return;
+      } catch (e) {}
+    }
+    try {
+      rootNavigate('MyTrips', undefined);
+      return;
+    } catch (e) {}
+    try {
+      rootNavigate('Booking', undefined);
+    } catch (e) {}
   };
 
   const handleUtility = () => {
     if (onUtility) {
       onUtility();
-    } else if (nav?.navigate) {
-      nav.navigate('Utility');
-    } else {
-      rootNavigate('Utility', undefined);
+      return;
     }
+    if (nav?.navigate) {
+      try {
+        nav.navigate('Utility');
+        return;
+      } catch (e) {}
+    }
+    try {
+      rootNavigate('Utility', undefined);
+    } catch (e) {}
   };
 
   const handleLogout = () => {
@@ -129,7 +155,7 @@ export const MenuSheet = ({
           style={styles.optionRow}
           onPress={() => {
             onClose();
-            setTimeout(i.action, 250);
+            setTimeout(i.action, 100);
           }}
         >
           <Ionicons name={i.icon as any} size={20} color={C.primary} />
@@ -155,4 +181,3 @@ const styles = StyleSheet.create({
   },
   optionText: { flex: 1, fontSize: 15, color: C.text },
 });
-

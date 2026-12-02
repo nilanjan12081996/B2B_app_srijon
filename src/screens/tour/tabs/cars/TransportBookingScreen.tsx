@@ -28,6 +28,7 @@ import { FILE_PATH } from '../../../../utils/axiosConfig';
 import { Header } from '../../components/Header';
 import { inr } from '../../components/helpers';
 import { C, shadow } from '../../components/theme';
+import { navigate as rootNavigate } from '../../../../utils/navigationRef';
 import { MenuSheet } from '../../sheets/MenuSheet';
 import DobCalendarPicker, { formatDisplayDate } from '../../components/DobCalendarPicker';
 
@@ -1365,7 +1366,32 @@ export default function TransportBookingScreen({
       {/* Drawer Menu */}
       <MenuSheet
         visible={menuOpen}
+        favCount={0}
         onClose={() => setMenuOpen(false)}
+        onSaved={() => {
+          setMenuOpen(false);
+          if (navigation?.navigate) {
+            navigation.navigate('MyTrips');
+          } else {
+            rootNavigate('MyTrips', undefined);
+          }
+        }}
+        onProfile={() => {
+          setMenuOpen(false);
+          if (navigation?.navigate) {
+            navigation.navigate('MyProfile');
+          } else {
+            rootNavigate('MyProfile', undefined);
+          }
+        }}
+        onUtility={() => {
+          setMenuOpen(false);
+          if (navigation?.navigate) {
+            navigation.navigate('Utility');
+          } else {
+            rootNavigate('Utility', undefined);
+          }
+        }}
         navigation={navigation}
       />
     </SafeAreaView>

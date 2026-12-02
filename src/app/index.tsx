@@ -22,6 +22,7 @@ import PackageInclusionScreen from '../screens/tour/tabs/package/PackageInclusio
 import PackageExclusionScreen from '../screens/tour/tabs/package/PackageExclusionScreen';
 import PackageCancellationScreen from '../screens/tour/tabs/package/PackageCancellationScreen';
 import PackageItineraryScreen from '../screens/tour/tabs/package/PackageItineraryScreen';
+import ViewItineraryPdfScreen from '../screens/tour/tabs/package/ViewItineraryPdfScreen';
 import HotelDetailScreen from '../screens/tour/tabs/hotels/HotelDetailScreen';
 import HotelRoomsScreen from '../screens/tour/tabs/hotels/HotelRoomsScreen';
 import HomestayDetailScreen from '../screens/tour/tabs/homestays/HomestayDetailScreen';
@@ -106,6 +107,7 @@ export default function Index() {
             <Stack.Screen name="PackageExclusion" component={PackageExclusionScreen} />
             <Stack.Screen name="PackageCancellation" component={PackageCancellationScreen} />
             <Stack.Screen name="PackageItinerary" component={PackageItineraryScreen} />
+            <Stack.Screen name="ViewItineraryPdf" component={ViewItineraryPdfScreen} />
             <Stack.Screen name="HotelDetails" component={HotelDetailScreen} />
             <Stack.Screen name="HotelRooms" component={HotelRoomsScreen} />
             <Stack.Screen name="HomestayDetails" component={HomestayDetailScreen} />
