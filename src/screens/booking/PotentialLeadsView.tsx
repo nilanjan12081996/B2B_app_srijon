@@ -173,7 +173,10 @@ export const PotentialLeadsView: React.FC<PotentialLeadsViewProps> = ({
         emptyIcon="trending-up-outline"
         emptyDesc="No potential leads found at the moment."
         leadFilter={filterPotentialLeads}
-        onPreviewPress={handleViewPotentials}
+        secondaryActionLabel="History"
+        secondaryActionIcon="time-outline"
+        secondaryActionTone="blue"
+        onSecondaryActionPress={handleViewPotentials}
         hideApproveAction
       />
 

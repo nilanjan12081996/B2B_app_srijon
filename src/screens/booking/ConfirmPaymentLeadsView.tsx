@@ -147,11 +147,11 @@ export const ConfirmPaymentLeadsView: React.FC<ConfirmPaymentLeadsViewProps> = (
         emptyIcon="card-outline"
         emptyDesc="No leads waiting for payment confirmation right now."
         leadFilter={filterConfirmPaymentLeads}
-        onPreviewPress={handleOpenPotentialsModal}
+        secondaryActionLabel="Manage Payment"
+        secondaryActionIcon="card-outline"
+        secondaryActionTone="blue"
+        onSecondaryActionPress={handleOpenPotentialsModal}
         hideApproveAction={true}
-        previewLabel="Manage Payment"
-        previewIcon="card-outline"
-        previewTone="blue"
       />
 
       {/* SENT POTENTIAL HISTORY MODAL (matching web PotentialsModal) */}

@@ -26,6 +26,7 @@ import {
 import { RootState } from '../../store';
 import { formatAmount } from '../tour/components/helpers';
 import { C, shadow } from '../tour/components/theme';
+import { B2BLeadDetailsView } from './B2BLeadDetailsView';
 
 interface AllLeadsViewProps {
   onBack: () => void;
@@ -39,6 +40,10 @@ interface AllLeadsViewProps {
   previewLabel?: string;
   previewIcon?: string;
   previewTone?: 'amber' | 'blue';
+  secondaryActionLabel?: string;
+  secondaryActionIcon?: string;
+  secondaryActionTone?: 'blue' | 'orange' | 'purple';
+  onSecondaryActionPress?: (lead: any) => void;
 }
 
 const RANGES = [
@@ -142,10 +147,13 @@ export const AllLeadsView: React.FC<AllLeadsViewProps> = ({
   emptyDesc,
   leadFilter,
   onPreviewPress,
-  hideApproveAction = false,
   previewLabel = 'Preview',
   previewIcon = 'eye-outline',
   previewTone = 'amber',
+  secondaryActionLabel,
+  secondaryActionIcon,
+  secondaryActionTone = 'blue',
+  onSecondaryActionPress,
 }) => {
   const dispatch = useDispatch();
   const { myLeads, isMyLeadsLoading, allCity, leadCounts } = useSelector(
@@ -167,6 +175,7 @@ export const AllLeadsView: React.FC<AllLeadsViewProps> = ({
   const [currentPage, setCurrentPage] = useState(1);
   const [showTotal, setShowTotal] = useState(true);
   const [previewLead, setPreviewLead] = useState<any | null>(null);
+  const [detailsLead, setDetailsLead] = useState<any | null>(null);
 
   // Fetch all 3 required APIs on mount
   const loadData = useCallback(async () => {
@@ -430,25 +439,33 @@ export const AllLeadsView: React.FC<AllLeadsViewProps> = ({
     if (currentPage < totalPages) setCurrentPage((p) => p + 1);
   };
 
-  const handleApproveBooking = (lead: any) => {
-    Alert.alert(
-      'Approve Booking',
-      `${lead.customerName}\nDestination: ${lead.destinationName}\n\nDo you want to proceed with booking approval?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Preview Details',
-          onPress: () => setPreviewLead(lead),
-        },
-      ]
-    );
-  };
+  const handleOpenLeadDetails = useCallback(
+    (lead: any) => {
+      if (onPreviewPress) {
+        onPreviewPress(lead);
+      } else {
+        setDetailsLead(lead);
+      }
+    },
+    [onPreviewPress]
+  );
 
   const handleCreateLead = () => {
     if (navigation) {
       navigation.navigate('Home');
     }
   };
+
+  if (detailsLead) {
+    return (
+      <B2BLeadDetailsView
+        leadId={detailsLead.id}
+        statusParam={detailsLead.assignStatus || 'ALL'}
+        onBack={() => setDetailsLead(null)}
+        navigation={navigation}
+      />
+    );
+  }
 
   return (
     <View style={styles.container}>
@@ -631,7 +648,7 @@ export const AllLeadsView: React.FC<AllLeadsViewProps> = ({
               <TouchableOpacity
                 key={lead.id}
                 activeOpacity={0.9}
-                onPress={() => (onPreviewPress ? onPreviewPress(lead) : setPreviewLead(lead))}
+                onPress={() => handleOpenLeadDetails(lead)}
                 style={styles.leadCard}
               >
                 {/* Row 1: Stage Pill + Status Badge */}
@@ -771,9 +788,53 @@ export const AllLeadsView: React.FC<AllLeadsViewProps> = ({
                   </View>
 
                   <View style={styles.actionBtns}>
+                    {onSecondaryActionPress && secondaryActionLabel ? (
+                      <TouchableOpacity
+                        activeOpacity={0.75}
+                        onPress={() => onSecondaryActionPress(lead)}
+                        style={[
+                          styles.previewBtn,
+                          secondaryActionTone === 'blue' && {
+                            backgroundColor: '#EFF6FF',
+                            borderColor: '#BFDBFE',
+                          },
+                          secondaryActionTone === 'orange' && {
+                            backgroundColor: '#FFF7ED',
+                            borderColor: '#FED7AA',
+                          },
+                          secondaryActionTone === 'purple' && {
+                            backgroundColor: '#FAF5FF',
+                            borderColor: '#E9D5FF',
+                          },
+                        ]}
+                      >
+                        <Ionicons
+                          name={secondaryActionIcon || 'layers-outline'}
+                          size={14}
+                          color={
+                            secondaryActionTone === 'blue'
+                              ? '#2563EB'
+                              : secondaryActionTone === 'purple'
+                              ? '#7C3AED'
+                              : '#EA580C'
+                          }
+                        />
+                        <Text
+                          style={[
+                            styles.previewBtnText,
+                            secondaryActionTone === 'blue' && { color: '#1D4ED8' },
+                            secondaryActionTone === 'orange' && { color: '#C2410C' },
+                            secondaryActionTone === 'purple' && { color: '#6D28D9' },
+                          ]}
+                        >
+                          {secondaryActionLabel}
+                        </Text>
+                      </TouchableOpacity>
+                    ) : null}
+
                     <TouchableOpacity
                       activeOpacity={0.75}
-                      onPress={() => (onPreviewPress ? onPreviewPress(lead) : setPreviewLead(lead))}
+                      onPress={() => handleOpenLeadDetails(lead)}
                       style={[
                         styles.previewBtn,
                         previewTone === 'blue' && {
@@ -796,16 +857,6 @@ export const AllLeadsView: React.FC<AllLeadsViewProps> = ({
                         {previewLabel}
                       </Text>
                     </TouchableOpacity>
-
-                    {!hideApproveAction && (
-                      <TouchableOpacity
-                        activeOpacity={0.75}
-                        onPress={() => handleApproveBooking(lead)}
-                        style={styles.approveBtn}
-                      >
-                        <Feather name="check" size={15} color="#059669" />
-                      </TouchableOpacity>
-                    )}
                   </View>
                 </View>
               </TouchableOpacity>
@@ -1550,6 +1601,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 8,
   },
   priceGroup: {
     flexDirection: 'row',

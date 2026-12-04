@@ -106,6 +106,11 @@ android {
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }
     }
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
 }
 
 dependencies {
@@ -126,8 +131,6 @@ project.ext.vectoricons = [
         'Ionicons.ttf',
         'Feather.ttf',
         'MaterialIcons.ttf',
-        'FontAwesome.ttf',
-        'AntDesign.ttf',
         'MaterialCommunityIcons.ttf'
     ]
 ]

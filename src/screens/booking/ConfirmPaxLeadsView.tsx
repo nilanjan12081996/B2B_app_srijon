@@ -799,11 +799,11 @@ export const ConfirmPaxLeadsView: React.FC<ConfirmPaxLeadsViewProps> = ({
         emptyIcon="people-outline"
         emptyDesc="No confirm pax leads found at the moment."
         leadFilter={filterConfirmPaxLeads}
-        onPreviewPress={handleOpenPotentialsModal}
+        secondaryActionLabel="Pax Details"
+        secondaryActionIcon="people-outline"
+        secondaryActionTone="blue"
+        onSecondaryActionPress={handleOpenPotentialsModal}
         hideApproveAction
-        previewLabel="Pax Details"
-        previewIcon="people-outline"
-        previewTone="blue"
       />
 
       {/* MODAL 1: SENT POTENTIAL HISTORY */}

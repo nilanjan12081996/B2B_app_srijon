@@ -17,21 +17,31 @@ import {
 import Feather from 'react-native-vector-icons/Feather';
 import { WebView } from 'react-native-webview';
 import api, { FILE_PATH } from '../../utils/axiosConfig';
+import {
+  getB2BItineraryDetails,
+  getB2BLead,
+  getB2BPotentialPdfData,
+  getB2BProposalPdfData,
+  getB2BQuotationPdfData,
+} from '../../services/b2bLeadDetailsApi';
 
 interface ProposalPreviewViewProps {
   id: string | number;
   onBack: () => void;
   navigation?: any;
+  docType?: 'proposal' | 'quotation' | 'potential' | 'itinerary';
 }
 
 export const ProposalPreviewView: React.FC<ProposalPreviewViewProps> = ({
   id,
   onBack,
+  docType,
 }) => {
   const webViewRef = useRef<WebView>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [pdfData, setPdfData] = useState<any>(null);
+  const [itineraryPdfData, setItineraryPdfData] = useState<any>(null);
   const [leadData, setLeadData] = useState<any>(null);
 
   useEffect(() => {
@@ -41,21 +51,51 @@ export const ProposalPreviewView: React.FC<ProposalPreviewViewProps> = ({
         setLoading(true);
         setError(false);
 
-        // 1. Fetch B2B Proposal PDF data
-        const res = await api.get(`customer-api/payments/get-b2b-pdf-data/${id}`);
+        const normalizedType = (docType || '').toLowerCase();
+
+        if (normalizedType === 'itinerary') {
+          const itiRes = await getB2BItineraryDetails(id);
+          if (!isMounted) return;
+          if (itiRes) {
+            setItineraryPdfData(itiRes);
+          } else {
+            setError(true);
+          }
+          return;
+        }
+
+        // 1. Fetch B2B Proposal / Quotation / Potential PDF data
+        let responseData: any = null;
+        if (normalizedType === 'proposal') {
+          responseData = await getB2BProposalPdfData(id);
+        } else if (normalizedType === 'quotation') {
+          responseData = await getB2BQuotationPdfData(id);
+        } else if (normalizedType === 'potential') {
+          responseData = await getB2BPotentialPdfData(id);
+        } else {
+          const res = await api.get(`customer-api/payments/get-b2b-pdf-data/${id}`);
+          responseData = res.data;
+        }
         if (!isMounted) return;
 
-        if (res.data?.status && res.data?.proposal) {
-          setPdfData(res.data);
+        if (responseData && (responseData?.status || responseData?.proposal)) {
+          setPdfData(responseData);
 
           // 2. Fetch Lead Data if leadId is present
-          const rawLeadId = res.data.proposal?.leadId;
+          const rawLeadId = responseData.proposal?.leadId;
           if (rawLeadId) {
             const cleanLeadId = String(rawLeadId).replace(/\D/g, '');
             try {
-              const leadRes = await api.get(`customer-api/leads/get-lead/${cleanLeadId}`);
-              if (isMounted && leadRes.data?.success && leadRes.data?.data) {
-                setLeadData(leadRes.data.data);
+              if (['proposal', 'quotation', 'potential'].includes(normalizedType)) {
+                const b2bLeadRes = await getB2BLead(cleanLeadId);
+                if (isMounted && b2bLeadRes) {
+                  setLeadData(b2bLeadRes);
+                }
+              } else {
+                const leadRes = await api.get(`customer-api/leads/get-lead/${cleanLeadId}`);
+                if (isMounted && leadRes.data?.success && leadRes.data?.data) {
+                  setLeadData(leadRes.data.data);
+                }
               }
             } catch (lErr) {
               console.log('Lead fetch err in ProposalPreview:', lErr);
@@ -79,7 +119,7 @@ export const ProposalPreviewView: React.FC<ProposalPreviewViewProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [id]);
+  }, [id, docType]);
 
   // Extract Data exactly like browser
   const proposal = pdfData?.proposal || {};
@@ -562,9 +602,236 @@ export const ProposalPreviewView: React.FC<ProposalPreviewViewProps> = ({
     `;
   };
 
+  const generateItineraryHtml = () => {
+    const iti = itineraryPdfData || {};
+    const daysList = Array.isArray(iti.dayDetails)
+      ? [...iti.dayDetails].sort((a: any, b: any) => (a.day || 0) - (b.day || 0))
+      : [];
+    const resolveImg = (p: string) =>
+      p.startsWith('http://') || p.startsWith('https://') ? p : `${imgBase}${p}`;
+
+    const dayCardsHtml = daysList
+      .map((day: any, idx: number) => {
+        const hotels = Array.isArray(day.hotelDetails)
+          ? day.hotelDetails.map((h: any) => h.hotelName).filter(Boolean).join(', ')
+          : '';
+        const activities = Array.isArray(day.activityDetails)
+          ? day.activityDetails.map((a: any) => a.activityName).filter(Boolean).join(', ')
+          : '';
+        const transports = Array.isArray(day.transportDetails)
+          ? day.transportDetails.map((t: any) => t.transportName).filter(Boolean).join(', ')
+          : '';
+
+        return `
+          <div class="day-card">
+            <div class="day-card-header">
+              <span>Day ${day.day || idx + 1}: ${day.title || 'Day Plan'}</span>
+            </div>
+            <div class="day-card-body">
+              ${
+                day.thumbnail
+                  ? `<img src="${resolveImg(day.thumbnail)}" class="day-thumb" alt="${day.title || ''}" onerror="this.style.display='none'" />`
+                  : ''
+              }
+              ${day.description ? `<div class="day-desc">${day.description}</div>` : ''}
+              ${hotels ? `<div class="day-meta"><b style="color:#1d4ed8;">Hotels:</b> ${hotels}</div>` : ''}
+              ${activities ? `<div class="day-meta"><b style="color:#7e22ce;">Activities:</b> ${activities}</div>` : ''}
+              ${transports ? `<div class="day-meta"><b style="color:#c2410c;">Transports:</b> ${transports}</div>` : ''}
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    return `
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=3.0, user-scalable=yes" />
+        <style>
+          * { box-sizing: border-box; }
+          body {
+            margin: 0;
+            padding: 10px 8px;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: #f1f5f9;
+            color: #1e293b;
+            font-size: 13px;
+          }
+          .preview-notice {
+            text-align: center;
+            font-size: 11px;
+            font-weight: 600;
+            color: #64748b;
+            background: #e2e8f0;
+            padding: 6px 8px;
+            border-radius: 6px 6px 0 0;
+          }
+          #pdf-content-wrapper {
+            width: 100%;
+            max-width: 850px;
+            margin: 0 auto;
+            padding: 14px 12px;
+            background-color: #ffffff;
+            border-radius: 0 0 8px 8px;
+            box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+          }
+          .hero {
+            position: relative;
+            border-radius: 10px;
+            overflow: hidden;
+            border: 1px solid #fed7aa;
+            background: #0f172a;
+            color: #ffffff;
+            min-height: 170px;
+            padding: 16px;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            margin-bottom: 14px;
+          }
+          .hero-bg {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            opacity: 0.55;
+          }
+          .hero-top {
+            position: relative;
+            z-index: 2;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+          }
+          .hero-logo {
+            height: 44px;
+            background: rgba(255,255,255,0.92);
+            border-radius: 6px;
+            padding: 4px 6px;
+          }
+          .hero-theme {
+            background: #f97316;
+            color: #ffffff;
+            padding: 4px 10px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 700;
+            text-transform: uppercase;
+          }
+          .hero-bottom {
+            position: relative;
+            z-index: 2;
+            padding-top: 20px;
+          }
+          .hero-title {
+            margin: 0;
+            font-size: 20px;
+            font-weight: 800;
+            color: #ffffff;
+            text-shadow: 0 1px 3px rgba(0,0,0,0.6);
+          }
+          .hero-sub {
+            margin: 4px 0 0 0;
+            font-size: 12.5px;
+            color: #ffedd5;
+            font-weight: 600;
+          }
+          .overview-box {
+            padding: 12px;
+            border-radius: 8px;
+            background: #fff7ed;
+            border: 1px solid #ffedd5;
+            font-size: 12px;
+            color: #334155;
+            line-height: 1.55;
+            margin-bottom: 14px;
+          }
+          .schedule-heading {
+            font-size: 16px;
+            font-weight: 800;
+            color: #ea580c;
+            border-bottom: 1px solid #fed7aa;
+            padding-bottom: 6px;
+            margin: 0 0 12px 0;
+          }
+          .day-card {
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            overflow: hidden;
+            background: #ffffff;
+            margin-bottom: 12px;
+            page-break-inside: avoid;
+          }
+          .day-card-header {
+            background: #fff7f4;
+            padding: 9px 12px;
+            border-bottom: 1px solid #ffedd5;
+            font-weight: 800;
+            color: #ea580c;
+            font-size: 13px;
+          }
+          .day-card-body {
+            padding: 12px;
+            font-size: 12px;
+            color: #334155;
+          }
+          .day-thumb {
+            width: 100%;
+            max-height: 190px;
+            object-fit: cover;
+            border-radius: 6px;
+            margin-bottom: 8px;
+          }
+          .day-desc {
+            line-height: 1.55;
+            color: #334155;
+          }
+          .day-meta {
+            margin-top: 6px;
+            font-size: 11.5px;
+          }
+        </style>
+      </head>
+      <body>
+        <div class="preview-notice">ITINERARY PDF PREVIEW</div>
+        <div id="pdf-content-wrapper">
+          <div class="hero">
+            ${
+              iti.thumbnail
+                ? `<img src="${resolveImg(iti.thumbnail)}" class="hero-bg" alt="${iti.tourName || ''}" onerror="this.style.display='none'" />`
+                : ''
+            }
+            <div class="hero-top">
+              <img src="${imgBase}pdf/images/srijon-tour-and-travels-logo4_1.png" class="hero-logo" alt="Logo" onerror="this.style.display='none'" />
+              ${iti.tourTheme ? `<span class="hero-theme">${iti.tourTheme}</span>` : ''}
+            </div>
+            <div class="hero-bottom">
+              <h1 class="hero-title">${iti.tourName || 'Itinerary Details'}</h1>
+              <p class="hero-sub">
+                ${iti.noOfDays ? `${iti.noOfDays} Days` : ''} ${iti.noOfNights ? `/ ${iti.noOfNights} Nights` : ''}
+              </p>
+            </div>
+          </div>
+
+          ${iti.description ? `<div class="overview-box">${iti.description}</div>` : ''}
+
+          <h2 class="schedule-heading">Day-Wise Itinerary Schedule</h2>
+          ${dayCardsHtml}
+        </div>
+      </body>
+      </html>
+    `;
+  };
+
   const handlePrintOrDownload = async () => {
-    const htmlContent = generatePdfHtml();
-    const jobName = `Proposal_${proposal.pId || id}`;
+    const isItineraryMode = (docType || '').toLowerCase() === 'itinerary';
+    const htmlContent = isItineraryMode ? generateItineraryHtml() : generatePdfHtml();
+    const jobName = isItineraryMode
+      ? itineraryPdfData?.tourName || `Itinerary_${id}`
+      : `Proposal_${proposal.pId || id}`;
 
     if (
       NativeModules.RNPrintModule &&
@@ -591,8 +858,12 @@ export const ProposalPreviewView: React.FC<ProposalPreviewViewProps> = ({
           onPress: async () => {
             try {
               await Share.share({
-                title: `Proposal #${proposal.pId || id}`,
-                message: `Singdha Srijon Tours Proposal\nLead #${proposal.leadId || ''}\nService: ${masterIti.tourName || proposal.serviceName || ''}\nGuest: ${guestName}\nTotal Amount: ₹${Number(proposal.pEstAmt || 0).toFixed(2)}`,
+                title: isItineraryMode
+                  ? itineraryPdfData?.tourName || `Itinerary #${id}`
+                  : `Proposal #${proposal.pId || id}`,
+                message: isItineraryMode
+                  ? `Singdha Srijon Tours Itinerary\n${itineraryPdfData?.tourName || ''}\n${itineraryPdfData?.noOfDays || ''} Days / ${itineraryPdfData?.noOfNights || ''} Nights`
+                  : `Singdha Srijon Tours Proposal\nLead #${proposal.leadId || ''}\nService: ${masterIti.tourName || proposal.serviceName || ''}\nGuest: ${guestName}\nTotal Amount: ₹${Number(proposal.pEstAmt || 0).toFixed(2)}`,
               });
             } catch (sErr) {
               console.log('Share error:', sErr);
@@ -602,7 +873,9 @@ export const ProposalPreviewView: React.FC<ProposalPreviewViewProps> = ({
         {
           text: 'Open in Browser',
           onPress: () => {
-            const browserUrl = `https://crm.srijontours.com/cusotmer-proposal-view/${id}`;
+            const browserUrl = isItineraryMode
+              ? `https://crm.srijontours.com/cusotmer-proposal-view/${id}?type=itinerary`
+              : `https://crm.srijontours.com/cusotmer-proposal-view/${id}`;
             Linking.openURL(browserUrl).catch(() => {
               Alert.alert('Notice', 'Could not open browser URL.');
             });
@@ -630,10 +903,18 @@ export const ProposalPreviewView: React.FC<ProposalPreviewViewProps> = ({
 
         <View style={styles.navTitleContainer}>
           <Text style={styles.navTitle} numberOfLines={1}>
-            Proposal Preview
+            {docType === 'quotation'
+              ? 'Quotation Preview'
+              : docType === 'potential'
+              ? 'Potential Preview'
+              : docType === 'itinerary'
+              ? 'Itinerary Preview'
+              : 'Proposal Preview'}
           </Text>
           <Text style={styles.navSubTitle} numberOfLines={1}>
-            ID: {proposal.pId || id}
+            {docType === 'itinerary'
+              ? itineraryPdfData?.tourName || `ITI-${id}`
+              : `ID: ${proposal.pId || id}`}
           </Text>
         </View>
 
@@ -655,10 +936,14 @@ export const ProposalPreviewView: React.FC<ProposalPreviewViewProps> = ({
             <ActivityIndicator size="large" color="#EA580C" />
             <Text style={styles.loadingText}>Loading Proposal Data...</Text>
           </View>
-        ) : error || !pdfData ? (
+        ) : error || (docType === 'itinerary' ? !itineraryPdfData : !pdfData) ? (
           <View style={styles.centerBox}>
             <Feather name="alert-triangle" size={44} color="#EF4444" />
-            <Text style={styles.errorTitle}>Failed to load proposal data</Text>
+            <Text style={styles.errorTitle}>
+              {docType === 'itinerary'
+                ? 'Failed to load itinerary PDF data'
+                : 'Failed to load proposal data'}
+            </Text>
             <TouchableOpacity
               onPress={onBack}
               style={styles.errorBackBtn}
@@ -670,7 +955,12 @@ export const ProposalPreviewView: React.FC<ProposalPreviewViewProps> = ({
         ) : (
           <WebView
             ref={webViewRef}
-            source={{ html: generateHtml() }}
+            source={{
+              html:
+                docType === 'itinerary'
+                  ? generateItineraryHtml()
+                  : generateHtml(),
+            }}
             originWhitelist={['*']}
             style={styles.webView}
             scalesPageToFit={Platform.OS === 'android'}
