@@ -14,7 +14,7 @@ import Ionicons from 'react-native-vector-icons/Ionicons';
 import Feather from 'react-native-vector-icons/Feather';
 import { useDispatch, useSelector } from 'react-redux';
 import { RootState } from '../../store';
-import { fetchB2BPotentials } from '../../slice/tourSlice';
+import { fetchB2BPotentials, fetchMyLeads, fetchLeadCounts } from '../../slice/tourSlice';
 import { AllLeadsView } from './AllLeadsView';
 import { PaymentNegotiationModal } from './PaymentNegotiationModal';
 
@@ -357,6 +357,13 @@ export const ConfirmPaymentLeadsView: React.FC<ConfirmPaymentLeadsViewProps> = (
         onClose={() => setIsPaymentModalOpen(false)}
         potential={selectedPotentialForPayment}
         selectedLead={selectedLead}
+        onStatusUpdate={async () => {
+          if (selectedLead?.id) {
+            dispatch(fetchB2BPotentials(selectedLead.id) as any);
+          }
+          dispatch(fetchMyLeads() as any);
+          dispatch(fetchLeadCounts() as any);
+        }}
       />
     </View>
   );

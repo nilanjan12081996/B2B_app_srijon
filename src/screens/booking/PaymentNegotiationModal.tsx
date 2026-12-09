@@ -1,5 +1,5 @@
 // @ts-nocheck
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -13,72 +13,46 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import { Calendar } from 'react-native-calendars';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import Feather from 'react-native-vector-icons/Feather';
 import { useDispatch, useSelector } from 'react-redux';
 import { RootState } from '../../store';
 import {
-  fetchPaymentTypes,
   fetchPaymentNegotiationList,
-  savePaymentNegotiation,
   updateNegotiationStatus,
-  deletePaymentNegotiation,
   fetchNegotiationChat,
   sendNegotiationChat,
+  fetchPaymentCaptures,
+  createPaymentQr,
+  checkPaymentQrStatus,
+  closePaymentQr,
+  fetchB2BWalletPaymentSources,
+  payInstallmentFromWallet,
 } from '../../slice/tourSlice';
+import { fetchWalletBalance } from '../../slice/transactionTopupSlice';
+import {
+  PaySourceModal,
+  PaySourceModalState,
+  QrPaymentModal,
+  QrSessionState,
+  PaymentReceiptModal,
+  EmiReceiptData,
+  formatINR,
+} from './PaymentExecutionModals';
 
-const BRAND_ORANGE = '#EA580C';
 const BRAND_BLUE = '#2563EB';
-const BRAND_GREEN = '#16A34A';
-const BRAND_RED = '#DC2626';
-
-const formatINR = (val: any) => {
-  const num = Number(val);
-  if (isNaN(num)) return '0';
-  return num.toLocaleString('en-IN', {
-    minimumFractionDigits: num % 1 !== 0 ? 2 : 0,
-    maximumFractionDigits: 2,
-  });
-};
-
-const getTodayStr = () => {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-};
-
-const formatDisplayDate = (dateStr: string) => {
-  if (!dateStr) return '-';
-  try {
-    const d = new Date(dateStr);
-    if (isNaN(d.getTime())) return dateStr;
-    const months = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-    ];
-    return `${String(d.getDate()).padStart(2, '0')} ${months[d.getMonth()]}, ${d.getFullYear()}`;
-  } catch {
-    return dateStr;
-  }
-};
+const BRAND_ORANGE = '#EA580C';
+const BRAND_GREEN = '#15803D';
 
 const formatDateTime = (dateStr: string) => {
   if (!dateStr) return '';
   try {
     const d = new Date(dateStr);
     if (isNaN(d.getTime())) return '';
-    const months = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-    ];
-    const hrs = d.getHours();
-    const mins = String(d.getMinutes()).padStart(2, '0');
-    const ampm = hrs >= 12 ? 'PM' : 'AM';
-    const h12 = hrs % 12 || 12;
-    return `${String(d.getDate()).padStart(2, '0')} ${months[d.getMonth()]}, ${d.getFullYear()} · ${h12}:${mins} ${ampm}`;
+    return d.toLocaleString('en-IN', {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    });
   } catch {
     return '';
   }
@@ -100,19 +74,23 @@ const parseTotalJson = (raw: any): any[] => {
   return [];
 };
 
-const getAgreementMeta = (val: any) => {
-  const n = Number(val);
-  if (n === 1) return { label: 'Approved', bg: '#DCFCE7', text: '#15803D', border: '#BBF7D0' };
-  if (n === 2) return { label: 'Negotiating', bg: '#FEF3C7', text: '#B45309', border: '#FDE68A' };
-  if (n === 3) return { label: 'Paid', bg: '#DBEAFE', text: '#1D4ED8', border: '#BFDBFE' };
-  return { label: 'Pending', bg: '#F1F5F9', text: '#475569', border: '#E2E8F0' };
+const parseChatTime = (dateStr: string) => {
+  if (!dateStr) return '';
+  try {
+    const d = new Date(dateStr);
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleString('en-IN', { timeStyle: 'short' });
+  } catch {
+    return '';
+  }
 };
 
 interface PaymentNegotiationModalProps {
   visible: boolean;
   onClose: () => void;
-  potential: any;
-  selectedLead?: any;
+  potential: any | null;
+  selectedLead: any | null;
+  onStatusUpdate?: () => void | Promise<void>;
 }
 
 export const PaymentNegotiationModal: React.FC<PaymentNegotiationModalProps> = ({
@@ -120,1214 +98,893 @@ export const PaymentNegotiationModal: React.FC<PaymentNegotiationModalProps> = (
   onClose,
   potential,
   selectedLead,
+  onStatusUpdate,
 }) => {
   const dispatch = useDispatch();
-  const {
-    negotiationList,
-    isNegotiationListLoading,
-    paymentTypes,
-    isUpdatingNegotiationStatus,
-  } = useSelector((state: RootState) => state.tour);
-  const authUser = useSelector(
-    (state: RootState) => (state.auth as any)?.user || (state.info as any)?.userInfo || {}
+  const { isNegotiationListLoading } = useSelector(
+    (state: RootState) => state.tour
   );
 
-  // Active tab: 'form' | 'timeline'
-  const [activeTab, setActiveTab] = useState<'form' | 'timeline'>('form');
-
-  // Form states (exact parity with web PaymentModal)
-  const [paymentModeValue, setPaymentModeValue] = useState<number | ''>('');
-  const [paymentTentative, setPaymentTentative] = useState<string>('');
-  const [numberOfInstallments, setNumberOfInstallments] = useState<string>('2');
-  const [installmentDates, setInstallmentDates] = useState<string[]>([]);
-  const [installmentAmounts, setInstallmentAmounts] = useState<string[]>([]);
-  const [missingDateIndices, setMissingDateIndices] = useState<number[]>([]);
-  const [isSavingPayment, setIsSavingPayment] = useState(false);
+  // Timeline selection & loading states (mirroring CRM PaymentModal + PaymentMode)
+  const [historyList, setHistoryList] = useState<any[]>([]);
   const [loadedRevision, setLoadedRevision] = useState<number | null>(null);
+  const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
 
-  // Auto-fill interval
-  const [autoFillIntervalValue, setAutoFillIntervalValue] = useState<string>('1');
-  const [autoFillIntervalType, setAutoFillIntervalType] = useState<'days' | 'weeks' | 'months'>('weeks');
-  const [activeEmiIndex, setActiveEmiIndex] = useState<number | null>(null);
+  // Captures per revision id
+  const [capturesByHistoryId, setCapturesByHistoryId] = useState<Record<number, any[]>>({});
 
-  // Mismatch modal
-  const [showPriceMismatchModal, setShowPriceMismatchModal] = useState(false);
-  const [mismatchAmount, setMismatchAmount] = useState(0);
-  const [mismatchSum, setMismatchSum] = useState(0);
+  // Wallet & Payment source chooser states
+  const [paySourceModal, setPaySourceModal] = useState<PaySourceModalState | null>(null);
+  const [walletSourcesData, setWalletSourcesData] = useState<any>(null);
+  const [walletSourcesLoading, setWalletSourcesLoading] = useState(false);
+  const [walletSourcesError, setWalletSourcesError] = useState<string | null>(null);
+  const [isPayingWallet, setIsPayingWallet] = useState(false);
+  const [payingCreditId, setPayingCreditId] = useState<number | null>(null);
 
-  // Calendar picker state: { target: 'full' | number, minDate: string, current: string }
-  const [calendarConfig, setCalendarConfig] = useState<{
-    visible: boolean;
-    target: 'full' | number;
-    minDate: string;
-    current: string;
-    title: string;
-  }>({
-    visible: false,
-    target: 'full',
-    minDate: getTodayStr(),
-    current: '',
-    title: 'Select Tentative Date',
-  });
+  // Razorpay QR states
+  const [qrSession, setQrSession] = useState<QrSessionState | null>(null);
+  const [qrSecondsLeft, setQrSecondsLeft] = useState<number>(0);
+  const [isCheckingQr, setIsCheckingQr] = useState(false);
 
-  // Negotiation Chat Modal state
+  // Full payment receipt modal state
+  const [selectedReceiptModal, setSelectedReceiptModal] = useState<EmiReceiptData | null>(null);
+
+  // Negotiation Chat ("Discuss Pricing") states
   const [chatNegotiation, setChatNegotiation] = useState<any | null>(null);
   const [chatMessages, setChatMessages] = useState<any[]>([]);
   const [isChatLoading, setIsChatLoading] = useState(false);
   const [chatInput, setChatInput] = useState('');
   const [isSendingChat, setIsSendingChat] = useState(false);
+  const chatScrollRef = useRef<ScrollView | null>(null);
 
   const totalEstAmount = useMemo(
     () => Number(potential?.pEstAmt || potential?.pPrice || 0),
     [potential]
   );
 
+  const resolvedLeadId =
+    selectedLead?.id || potential?.pLId || potential?.crmLeadId || null;
+
+  // Load captures for all CRM-approved revisions (matching PaymentMode.tsx loadAllCaptures)
+  const loadCapturesForList = useCallback(
+    async (list: any[]) => {
+      if (!list || list.length === 0) {
+        setCapturesByHistoryId({});
+        return;
+      }
+      const capturesMap: Record<number, any[]> = {};
+      await Promise.all(
+        list.map(async (hist: any) => {
+          if (Number(hist.crmAgreementStatus) === 1 && hist.id) {
+            try {
+              const data = await dispatch(fetchPaymentCaptures(hist.id) as any).unwrap();
+              capturesMap[hist.id] = Array.isArray(data) ? data : [];
+            } catch {
+              capturesMap[hist.id] = [];
+            }
+          }
+        })
+      );
+      setCapturesByHistoryId(capturesMap);
+    },
+    [dispatch]
+  );
+
   const loadNegotiationHistory = useCallback(async () => {
-    if (potential?.id) {
-      await dispatch(fetchPaymentNegotiationList(potential.id) as any);
+    if (!potential?.id) return;
+    try {
+      const data = await dispatch(fetchPaymentNegotiationList(potential.id) as any).unwrap();
+      const list = Array.isArray(data) ? data : [];
+      setHistoryList(list);
+      if (list.length > 0) {
+        const approvedIndex = list.findIndex(
+          (h: any) =>
+            Number(h.userAgreementStatus) === 1 && Number(h.crmAgreementStatus) === 1
+        );
+        const revIdx = approvedIndex !== -1 ? approvedIndex : list.length - 1;
+        setLoadedRevision(revIdx + 1);
+      } else {
+        setLoadedRevision(null);
+      }
+      await loadCapturesForList(list);
+    } catch {
+      setHistoryList([]);
     }
-  }, [dispatch, potential?.id]);
+  }, [dispatch, potential?.id, loadCapturesForList]);
 
   useEffect(() => {
     if (visible && potential) {
-      dispatch(fetchPaymentTypes() as any);
-      loadNegotiationHistory();
-      setActiveTab('form');
-      setPaymentModeValue('');
-      setPaymentTentative('');
-      setNumberOfInstallments('2');
-      setInstallmentAmounts([]);
-      setInstallmentDates([]);
-      setMissingDateIndices([]);
+      setHistoryList([]);
+      setCapturesByHistoryId({});
       setLoadedRevision(null);
-      setActiveEmiIndex(null);
+      loadNegotiationHistory();
+    } else if (!visible) {
+      setHistoryList([]);
+      setLoadedRevision(null);
+      setCapturesByHistoryId({});
+      setPaySourceModal(null);
+      setQrSession(null);
+      setSelectedReceiptModal(null);
+      setChatNegotiation(null);
     }
-  }, [visible, potential, dispatch, loadNegotiationHistory]);
+  }, [visible, potential, loadNegotiationHistory]);
 
-  // Set initial payment mode based on history
-  useEffect(() => {
-    if (negotiationList && negotiationList.length > 0 && loadedRevision === null) {
-      const lastRevision = negotiationList[negotiationList.length - 1];
-      if (lastRevision && lastRevision.paymentType) {
-        setPaymentModeValue(Number(lastRevision.paymentType));
-      }
+  // Wallet sources loader
+  const loadWalletSources = useCallback(async () => {
+    setWalletSourcesLoading(true);
+    setWalletSourcesError(null);
+    try {
+      const data = await dispatch(fetchB2BWalletPaymentSources() as any).unwrap();
+      setWalletSourcesData(data);
+    } catch (err: any) {
+      setWalletSourcesError(String(err || 'Failed to load wallet balance details.'));
+    } finally {
+      setWalletSourcesLoading(false);
     }
-  }, [negotiationList, loadedRevision]);
+  }, [dispatch]);
 
-  const isApproved = useMemo(
-    () =>
-      (negotiationList || []).some(
-        (h: any) => Number(h.userAgreementStatus) === 1 && Number(h.crmAgreementStatus) === 1
-      ),
-    [negotiationList]
-  );
+  const openPayMethodChoice = (nogatiationId: number, emi: any) => {
+    setPaySourceModal({ nogatiationId, emi, step: 'choose' });
+    loadWalletSources();
+  };
 
-  const handleSelectRevision = (revision: any, revisionNumber: number) => {
-    if (!revision) return;
-    const parsedJson = parseTotalJson(revision.totalJson);
-    const pType = Number(revision.paymentType);
-
-    if (pType === 1) {
-      setPaymentModeValue(1);
-      setPaymentTentative(parsedJson.length > 0 ? parsedJson[0].tentativeDate || '' : '');
-    } else if (pType === 2) {
-      setPaymentModeValue(2);
-      const count = Math.max(parsedJson.length, 1);
-      setNumberOfInstallments(String(count));
-      setInstallmentAmounts(
-        parsedJson.map((inst: any) =>
-          inst.amount !== undefined && inst.amount !== null ? String(inst.amount) : ''
-        )
+  const handlePayFromWalletCredit = async (walletCreditId: number) => {
+    if (!paySourceModal || isPayingWallet) return;
+    setIsPayingWallet(true);
+    setPayingCreditId(walletCreditId);
+    try {
+      await dispatch(
+        payInstallmentFromWallet({
+          nogatiationId: paySourceModal.nogatiationId,
+          instalment_id: paySourceModal.emi.installmentNumber,
+          wallet_credit_id: walletCreditId,
+        }) as any
+      ).unwrap();
+      const paidEmiNum = paySourceModal.emi?.installmentNumber;
+      const paidAmt = paySourceModal.emi?.amount;
+      setPaySourceModal(null);
+      await loadCapturesForList(historyList);
+      if (onStatusUpdate) await onStatusUpdate();
+      dispatch(fetchWalletBalance() as any);
+      Alert.alert(
+        'Payment Successful',
+        `Installment #${paidEmiNum} (₹${formatINR(paidAmt)}) paid successfully from Wallet!`
       );
-      setInstallmentDates(parsedJson.map((inst: any) => inst.tentativeDate || ''));
+    } catch (err: any) {
+      Alert.alert('Notice', String(err || 'Failed to pay from wallet.'));
+    } finally {
+      setIsPayingWallet(false);
+      setPayingCreditId(null);
     }
-    setMissingDateIndices([]);
-    setLoadedRevision(revisionNumber);
-    setActiveTab('form');
   };
 
-  const handleInstallmentCountChange = (rawVal: string) => {
-    if (rawVal === '') {
-      setNumberOfInstallments('');
+  // Razorpay QR Flow
+  const handleInitiateRazorpayQr = async (nogatiationId: number, emi: any) => {
+    const emiAmount = Number(emi?.amount || 0);
+    if (emiAmount <= 0) {
+      Alert.alert('Notice', 'Installment amount must be greater than ₹0.00 to pay.');
       return;
     }
-    const parsed = parseInt(rawVal.replace(/\D/g, ''), 10);
-    if (isNaN(parsed)) return;
-    const newCount = Math.min(Math.max(parsed, 1), 24);
-    setNumberOfInstallments(String(newCount));
-    setInstallmentDates(Array(newCount).fill(''));
-    setInstallmentAmounts(Array(newCount).fill(''));
-    setMissingDateIndices([]);
-    setActiveEmiIndex(null);
-  };
 
-  const handleAutoFillDates = () => {
-    const count = parseInt(numberOfInstallments, 10) || 0;
-    if (!installmentDates[0]) {
-      Alert.alert('Select Date First', 'Please select Installment 1 tentative date first.');
-      return;
-    }
-    const intervalVal = Math.max(parseInt(autoFillIntervalValue, 10) || 1, 1);
-    const startDate = new Date(installmentDates[0]);
-    if (isNaN(startDate.getTime())) {
-      Alert.alert('Invalid Date', 'Installment 1 date is invalid.');
-      return;
-    }
-    const newDates = Array.from({ length: count }).map((_, i) => installmentDates[i] || '');
-    for (let i = 1; i < count; i++) {
-      const nextDate = new Date(startDate);
-      if (autoFillIntervalType === 'days') {
-        nextDate.setDate(nextDate.getDate() + intervalVal * i);
-      } else if (autoFillIntervalType === 'weeks') {
-        nextDate.setDate(nextDate.getDate() + intervalVal * 7 * i);
-      } else if (autoFillIntervalType === 'months') {
-        nextDate.setMonth(nextDate.getMonth() + intervalVal * i);
-      }
-      newDates[i] = nextDate.toISOString().split('T')[0];
-    }
-    setInstallmentDates(newDates);
-    setMissingDateIndices([]);
-  };
-
-  // Exact EMI inline adjustment logic from web PaymentModal
-  const handleInlineAdjust = (
-    strategy: 'evenly' | 'next' | 'last' | 'new',
-    sourceIndex: number,
-    diff: number
-  ) => {
-    const count = parseInt(numberOfInstallments, 10) || 1;
-    const emiAmountBase = Number((totalEstAmount / count).toFixed(2));
-
-    const newAmounts = Array.from({ length: count }).map((_, i) => {
-      const val = installmentAmounts[i];
-      return val !== undefined && val !== '' ? Number(val) : emiAmountBase;
+    setQrSession({
+      emi,
+      nogatiationId,
+      amount: emiAmount,
+      status: 'creating',
     });
 
-    if (strategy === 'evenly') {
-      const targetIndices = newAmounts.map((_, i) => i).filter((i) => i !== sourceIndex);
-      if (targetIndices.length > 0) {
-        const perEmi = diff / targetIndices.length;
-        targetIndices.forEach((idx) => {
-          newAmounts[idx] += perEmi;
-        });
-      }
-    } else if (strategy === 'next') {
-      if (sourceIndex + 1 < newAmounts.length) {
-        newAmounts[sourceIndex + 1] += diff;
-      }
-    } else if (strategy === 'last') {
-      newAmounts[newAmounts.length - 1] += diff;
-    } else if (strategy === 'new') {
-      const nextCount = Math.min(count + 1, 24);
-      setNumberOfInstallments(String(nextCount));
-      setInstallmentDates((prev) => [...prev, '']);
-      newAmounts.push(diff);
-    }
-
-    setInstallmentAmounts(newAmounts.map((val) => val.toFixed(2)));
-    setActiveEmiIndex(null);
-  };
-
-  // Submit Logic (exact parity with web handleSavePaymentDetails)
-  const handleSavePaymentDetails = async (bypassMismatchCheck = false) => {
-    if (isSavingPayment) return;
-    setIsSavingPayment(true);
-
     try {
-      const potentialId = potential?.id;
-      const cleanLeadId = String(potential?.leadId || selectedLead?.id || '').replace(/\D/g, '');
+      const qrData = await dispatch(
+        createPaymentQr({
+          nogatiationId,
+          instalment_id: emi.installmentNumber,
+        }) as any
+      ).unwrap();
 
-      if (!potentialId) {
-        Alert.alert('Error', 'No potential found!');
-        return;
-      }
-
-      if (paymentModeValue !== 1 && paymentModeValue !== 2) {
-        Alert.alert('Validation', 'Please select a payment mode.');
-        return;
-      }
-
-      let totalJson: Array<{ installmentNumber: number; amount: number; tentativeDate: string }> = [];
-
-      if (paymentModeValue === 2) {
-        const count = parseInt(numberOfInstallments, 10) || 0;
-        if (count < 1) {
-          Alert.alert('Validation', 'Number of installments must be at least 1.');
-          return;
-        }
-        const defaultEmi = Number((totalEstAmount / count).toFixed(2));
-        let calculatedSum = 0;
-        const missingIndices: number[] = [];
-
-        const emiDetails = Array.from({ length: count }).map((_, index) => {
-          const val = installmentAmounts[index];
-          const amount = val !== undefined && val !== '' ? Number(val) : defaultEmi;
-          calculatedSum += amount;
-
-          const dateVal = installmentDates[index] || '';
-          if (!dateVal || dateVal.trim() === '') {
-            missingIndices.push(index);
-          }
-
-          return {
-            installmentNumber: index + 1,
-            amount,
-            tentativeDate: dateVal,
-          };
-        });
-
-        if (missingIndices.length > 0) {
-          setMissingDateIndices(missingIndices);
-          Alert.alert('Missing Dates', 'Please provide a tentative date for all installments.');
-          return;
-        } else {
-          setMissingDateIndices([]);
-        }
-
-        if (!bypassMismatchCheck && Math.abs(calculatedSum - totalEstAmount) > 0.01) {
-          setMismatchAmount(totalEstAmount);
-          setMismatchSum(calculatedSum);
-          setShowPriceMismatchModal(true);
-          return;
-        }
-
-        totalJson = emiDetails;
-      } else if (paymentModeValue === 1) {
-        if (!paymentTentative || paymentTentative.trim() === '') {
-          Alert.alert('Missing Date', 'Please select a tentative date for Full Payment.');
-          return;
-        }
-        totalJson = [
-          {
-            installmentNumber: 1,
-            amount: totalEstAmount,
-            tentativeDate: paymentTentative,
-          },
-        ];
-      }
-
-      const payload = {
-        paymentType: Number(paymentModeValue),
-        crmLeadId: cleanLeadId,
-        potentialId,
-        totalAmount: totalEstAmount,
-        totalJson,
-      };
-
-      const resultAction = await dispatch(savePaymentNegotiation(payload) as any);
-      if (savePaymentNegotiation.fulfilled.match(resultAction)) {
-        Alert.alert('Success', 'Payment terms proposed and saved successfully!');
-        setLoadedRevision(null);
-        await loadNegotiationHistory();
-        setActiveTab('timeline');
-      } else {
-        Alert.alert(
-          'Failed',
-          String(resultAction.payload || 'Failed to save payment details')
-        );
-      }
+      setQrSession({
+        emi,
+        nogatiationId,
+        qrId: qrData.qrId,
+        imageUrl: qrData.imageUrl,
+        amount: Number(qrData.amount || emiAmount),
+        closeBy: qrData.closeBy,
+        status: 'active',
+      });
     } catch (err: any) {
-      Alert.alert('Error', err?.message || 'Error saving payment details');
-    } finally {
-      setIsSavingPayment(false);
+      setQrSession({
+        emi,
+        nogatiationId,
+        amount: emiAmount,
+        status: 'error',
+        errorMessage: String(err || 'Failed to generate Razorpay QR code.'),
+      });
     }
   };
 
-  // Timeline Status Actions
-  const handleStatusAction = (rev: any, newStatus: number) => {
-    const actionLabel = newStatus === 1 ? 'Approve' : 'Request Negotiation on';
-    Alert.alert(
-      `${newStatus === 1 ? 'Approve' : 'Negotiate'} Revision`,
-      `Are you sure you want to ${actionLabel.toLowerCase()} this payment proposal?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: newStatus === 1 ? 'Approve' : 'Request Negotiation',
-          onPress: async () => {
-            const res = await dispatch(
-              updateNegotiationStatus({
-                id: rev.id,
-                type: 'user',
-                status: newStatus,
-              }) as any
-            );
-            if (updateNegotiationStatus.fulfilled.match(res)) {
-              await loadNegotiationHistory();
-            } else {
-              Alert.alert('Error', String(res.payload || 'Failed to update status'));
-            }
-          },
-        },
-      ]
-    );
+  const verifyQrStatusOnce = useCallback(
+    async (qrIdToCheck: string) => {
+      if (!qrIdToCheck || isCheckingQr) return;
+      setIsCheckingQr(true);
+      try {
+        const res = await dispatch(checkPaymentQrStatus(qrIdToCheck) as any).unwrap();
+        if (res?.paid) {
+          setQrSession((prev) =>
+            prev && prev.qrId === qrIdToCheck
+              ? {
+                  ...prev,
+                  status: 'paid',
+                  paymentId: res.paymentId || res.capture?.rezorpay_id,
+                }
+              : prev
+          );
+          await loadCapturesForList(historyList);
+          if (onStatusUpdate) await onStatusUpdate();
+          dispatch(fetchWalletBalance() as any);
+        } else if (res?.status === 'closed') {
+          setQrSession((prev) =>
+            prev && prev.qrId === qrIdToCheck ? { ...prev, status: 'closed' } : prev
+          );
+        }
+      } catch {
+        // silent poll failure
+      } finally {
+        setIsCheckingQr(false);
+      }
+    },
+    [dispatch, isCheckingQr, loadCapturesForList, historyList, onStatusUpdate]
+  );
+
+  const handleCloseQrModal = async () => {
+    const activeQrId = qrSession?.qrId;
+    const currentStatus = qrSession?.status;
+
+    if (activeQrId && currentStatus === 'active') {
+      setIsCheckingQr(true);
+      try {
+        const res = await dispatch(closePaymentQr(activeQrId) as any).unwrap();
+        if (res?.paid) {
+          setQrSession((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  status: 'paid',
+                  paymentId: res.paymentId || res.capture?.rezorpay_id,
+                }
+              : prev
+          );
+          await loadCapturesForList(historyList);
+          if (onStatusUpdate) await onStatusUpdate();
+          return;
+        }
+      } catch {
+        // ignore close error
+      } finally {
+        setIsCheckingQr(false);
+      }
+    }
+    setQrSession(null);
   };
 
-  const handleDeleteRevision = (rev: any, revNumber: number) => {
-    Alert.alert(
-      'Delete Revision',
-      `Are you sure you want to delete Revision #${revNumber}?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            const res = await dispatch(deletePaymentNegotiation(rev.id) as any);
-            if (deletePaymentNegotiation.fulfilled.match(res)) {
-              await loadNegotiationHistory();
-            } else {
-              Alert.alert('Error', String(res.payload || 'Failed to delete revision'));
-            }
-          },
-        },
-      ]
-    );
+  // Poll Razorpay QR payment status every 3s while active
+  useEffect(() => {
+    if (!qrSession || qrSession.status !== 'active' || !qrSession.qrId) return;
+    const targetQrId = qrSession.qrId;
+    const pollInterval = setInterval(() => {
+      verifyQrStatusOnce(targetQrId);
+    }, 3000);
+    return () => clearInterval(pollInterval);
+  }, [qrSession?.qrId, qrSession?.status, verifyQrStatusOnce]);
+
+  // Countdown timer for QR expiry
+  useEffect(() => {
+    if (!qrSession || qrSession.status !== 'active' || !qrSession.closeBy) {
+      setQrSecondsLeft(0);
+      return;
+    }
+    const updateTimer = () => {
+      const diff = Math.max(0, Math.floor(Number(qrSession.closeBy) - Date.now() / 1000));
+      setQrSecondsLeft(diff);
+    };
+    updateTimer();
+    const timer = setInterval(updateTimer, 1000);
+    return () => clearInterval(timer);
+  }, [qrSession?.qrId, qrSession?.status, qrSession?.closeBy]);
+
+  // Auto-close QR modal shortly after payment success
+  useEffect(() => {
+    if (qrSession?.status !== 'paid') return;
+    const t = setTimeout(() => {
+      setQrSession(null);
+    }, 2000);
+    return () => clearTimeout(t);
+  }, [qrSession?.status]);
+
+  // Front-facing User Approve action (exact parity with CRM PaymentMode.tsx line 368)
+  const handleUserApprove = async (id: number) => {
+    setIsUpdatingStatus(true);
+    try {
+      await dispatch(
+        updateNegotiationStatus({ id, payload: { type: 'user', status: 1 } }) as any
+      ).unwrap();
+      await loadNegotiationHistory();
+      if (onStatusUpdate) await onStatusUpdate();
+    } catch (error: any) {
+      Alert.alert('Notice', String(error || 'Failed to approve negotiation.'));
+    } finally {
+      setIsUpdatingStatus(false);
+    }
   };
 
-  // Negotiation Chat Handlers
-  const openNegotiationChat = async (rev: any, revNumber: number) => {
-    setChatNegotiation({ ...rev, revNumber });
+  // Negotiation Chat ("Discuss Pricing")
+  const loadChat = useCallback(
+    async (negotiationId: number) => {
+      setIsChatLoading(true);
+      try {
+        const data = await dispatch(fetchNegotiationChat(negotiationId) as any).unwrap();
+        setChatMessages(Array.isArray(data) ? data : []);
+      } catch {
+        setChatMessages([]);
+      } finally {
+        setIsChatLoading(false);
+      }
+    },
+    [dispatch]
+  );
+
+  const openNegotiationChat = async (historyItem: any, revNumber: number) => {
+    setChatNegotiation({ ...historyItem, revNumber });
     setChatMessages([]);
     setChatInput('');
-    setIsChatLoading(true);
-    try {
-      const res = await dispatch(fetchNegotiationChat(rev.id) as any);
-      if (fetchNegotiationChat.fulfilled.match(res)) {
-        setChatMessages(Array.isArray(res.payload) ? res.payload : []);
-      }
-    } finally {
-      setIsChatLoading(false);
-    }
+    await loadChat(historyItem.id);
   };
 
-  const handleSendChat = async () => {
+  const handleSendMessage = async () => {
     if (!chatNegotiation?.id || !chatInput.trim() || isSendingChat) return;
     setIsSendingChat(true);
     try {
-      const senderName =
-        authUser?.companyName ||
-        authUser?.name ||
-        authUser?.userName ||
-        'Partner';
-      const res = await dispatch(
+      await dispatch(
         sendNegotiationChat({
           crmLeadPaymentNegotiationsId: chatNegotiation.id,
-          chatJson: {
-            sender: 'user',
-            senderName,
-            message: chatInput.trim(),
-          },
+          chatJson: { chat: 'user', comment: chatInput.trim() },
           status: 1,
         }) as any
-      );
-      if (sendNegotiationChat.fulfilled.match(res)) {
-        setChatInput('');
-        const refreshed = await dispatch(fetchNegotiationChat(chatNegotiation.id) as any);
-        if (fetchNegotiationChat.fulfilled.match(refreshed)) {
-          setChatMessages(Array.isArray(refreshed.payload) ? refreshed.payload : []);
-        }
-      } else {
-        Alert.alert('Error', String(res.payload || 'Failed to send message'));
-      }
+      ).unwrap();
+      setChatInput('');
+      await loadChat(chatNegotiation.id);
+    } catch (err: any) {
+      Alert.alert('Error', String(err || 'Failed to send message'));
     } finally {
       setIsSendingChat(false);
     }
   };
 
-  // Calendar Selection Handler
-  const openCalendarForFull = () => {
-    setCalendarConfig({
-      visible: true,
-      target: 'full',
-      minDate: getTodayStr(),
-      current: paymentTentative || '',
-      title: 'Payment Tentative Date',
-    });
-  };
-
-  const openCalendarForInstallment = (idx: number) => {
-    const prevDate = idx > 0 && installmentDates[idx - 1] ? installmentDates[idx - 1] : getTodayStr();
-    setCalendarConfig({
-      visible: true,
-      target: idx,
-      minDate: prevDate,
-      current: installmentDates[idx] || '',
-      title: `Installment ${idx + 1} Tentative Date`,
-    });
-  };
-
-  const onCalendarDayPress = (day: { dateString: string }) => {
-    const picked = day.dateString;
-    if (calendarConfig.target === 'full') {
-      setPaymentTentative(picked);
-    } else {
-      const idx = calendarConfig.target;
-      const count = parseInt(numberOfInstallments, 10) || 1;
-      const updated = Array.from({ length: count }).map((_, i) => installmentDates[i] || '');
-      updated[idx] = picked;
-      setInstallmentDates(updated);
-      setMissingDateIndices((prev) => prev.filter((i) => i !== idx));
-    }
-    setCalendarConfig((prev) => ({ ...prev, visible: false }));
-  };
-
-  // Payment Mode options (use API paymentTypes if available, fallback to standard 1 & 2)
-  const modeOptions = useMemo(() => {
-    if (Array.isArray(paymentTypes) && paymentTypes.length > 0) {
-      return paymentTypes.map((t: any) => ({
-        id: Number(t.id),
-        label: t.name || t.typeName || t.paymentType || (Number(t.id) === 1 ? 'Full Payment' : 'Installment'),
-        desc:
-          Number(t.id) === 1
-            ? 'Pay entire amount in a single transaction'
-            : 'Split total amount into scheduled EMIs',
-        icon: Number(t.id) === 1 ? 'cash-outline' : 'calendar-outline',
-      }));
-    }
-    return [
-      {
-        id: 1,
-        label: 'Full Payment',
-        desc: 'Pay entire amount in a single transaction',
-        icon: 'cash-outline',
-      },
-      {
-        id: 2,
-        label: 'Installment (EMI)',
-        desc: 'Split total amount into scheduled EMIs',
-        icon: 'calendar-outline',
-      },
-    ];
-  }, [paymentTypes]);
-
-  // Installment calculations
-  const instCount = parseInt(numberOfInstallments, 10) || 0;
-  const emiAmountBase = instCount > 0 ? (totalEstAmount / instCount).toFixed(2) : '0.00';
-  const appliedAmounts = Array.from({ length: instCount }).map((_, i) =>
-    installmentAmounts[i] !== undefined && installmentAmounts[i] !== ''
-      ? Number(installmentAmounts[i])
-      : Number(emiAmountBase)
+  const isAnyApproved = useMemo(
+    () =>
+      historyList.some(
+        (h: any) =>
+          Number(h.userAgreementStatus) === 1 && Number(h.crmAgreementStatus) === 1
+      ),
+    [historyList]
   );
-  const currentEmiSum = appliedAmounts.reduce((acc, curr) => acc + (isNaN(curr) ? 0 : curr), 0);
-  const mismatchDiff = totalEstAmount - currentEmiSum;
-  const hasMismatch = Math.abs(mismatchDiff) > 0.01;
+  const reversedHistory = useMemo(() => [...historyList].reverse(), [historyList]);
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.overlay}>
         <View style={styles.sheet}>
-          {/* Header */}
+          {/* Header matching CRM PaymentModal */}
           <View style={styles.header}>
             <View style={{ flex: 1, paddingRight: 10 }}>
               <View style={styles.headerTitleRow}>
                 <Feather name="credit-card" size={18} color={BRAND_BLUE} />
                 <Text style={styles.headerTitle}>Manage Payment Negotiations</Text>
               </View>
-              {potential && (
+              {potential ? (
                 <Text style={styles.headerSub} numberOfLines={1}>
-                  Potential #{potential.pId}  ·  Est. Amount: ₹{formatINR(totalEstAmount)}
+                  Potential ID: #{potential.pId || '-'}  |  Est. Amount: ₹
+                  {formatINR(totalEstAmount)}
                 </Text>
-              )}
+              ) : null}
             </View>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
               <Ionicons name="close-circle-outline" size={26} color="#64748B" />
             </TouchableOpacity>
           </View>
 
-          {/* Approved Lock Banner */}
-          {isApproved && (
-            <View style={styles.approvedBanner}>
-              <Ionicons name="checkmark-circle" size={18} color="#15803D" />
-              <Text style={styles.approvedBannerText}>
-                Payment terms mutually approved! Form is locked.
-              </Text>
+          {/* Timeline Sticky Bar matching CRM PaymentMode */}
+          <View style={styles.timelineTopBar}>
+            <View style={styles.timelineHeadingWrap}>
+              <View style={styles.blueAccentBar} />
+              <Text style={styles.timelineHeading}>PAYMENT NEGOTIATION TIMELINE</Text>
             </View>
-          )}
-
-          {/* Tab Switcher */}
-          <View style={styles.tabRow}>
             <TouchableOpacity
-              style={[styles.tabBtn, activeTab === 'form' && styles.tabBtnActive]}
-              onPress={() => setActiveTab('form')}
-              activeOpacity={0.8}
+              onPress={loadNegotiationHistory}
+              disabled={isNegotiationListLoading}
+              style={styles.reloadBtn}
             >
-              <Feather
-                name="sliders"
-                size={14}
-                color={activeTab === 'form' ? '#FFFFFF' : '#475569'}
-              />
-              <Text style={[styles.tabBtnText, activeTab === 'form' && styles.tabBtnTextActive]}>
-                Payment Terms
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.tabBtn, activeTab === 'timeline' && styles.tabBtnActive]}
-              onPress={() => setActiveTab('timeline')}
-              activeOpacity={0.8}
-            >
-              <Feather
-                name="clock"
-                size={14}
-                color={activeTab === 'timeline' ? '#FFFFFF' : '#475569'}
-              />
-              <Text
-                style={[styles.tabBtnText, activeTab === 'timeline' && styles.tabBtnTextActive]}
-              >
-                History ({negotiationList?.length || 0})
-              </Text>
+              <Feather name="refresh-cw" size={12} color={BRAND_BLUE} />
+              <Text style={styles.reloadBtnText}>Reload</Text>
             </TouchableOpacity>
           </View>
 
-          {/* TAB 1: FORM SETUP */}
-          {activeTab === 'form' ? (
-            <KeyboardAvoidingView
-              behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-              style={{ flex: 1 }}
-            >
-              <ScrollView
-                style={styles.body}
-                contentContainerStyle={styles.bodyContent}
-                keyboardShouldPersistTaps="handled"
-                showsVerticalScrollIndicator={false}
-              >
-                {/* Payment Mode Selector */}
-                <View style={styles.sectionCard}>
-                  <Text style={styles.sectionLabel}>Select Payment Mode</Text>
-                  <View style={styles.modeGrid}>
-                    {modeOptions.map((opt) => {
-                      const active = Number(paymentModeValue) === opt.id;
-                      return (
-                        <TouchableOpacity
-                          key={opt.id}
-                          activeOpacity={0.8}
-                          disabled={isApproved}
-                          onPress={() => setPaymentModeValue(opt.id)}
-                          style={[
-                            styles.modeCard,
-                            active && styles.modeCardActive,
-                            isApproved && { opacity: 0.65 },
-                          ]}
-                        >
-                          <View style={styles.modeCardTop}>
-                            <View
-                              style={[
-                                styles.modeIconWrap,
-                                active && styles.modeIconWrapActive,
-                              ]}
-                            >
-                              <Ionicons
-                                name={opt.icon}
-                                size={18}
-                                color={active ? '#FFFFFF' : BRAND_BLUE}
-                              />
-                            </View>
-                            <View
-                              style={[
-                                styles.radioOuter,
-                                active && styles.radioOuterActive,
-                              ]}
-                            >
-                              {active && <View style={styles.radioInner} />}
-                            </View>
-                          </View>
-                          <Text
-                            style={[
-                              styles.modeLabel,
-                              active && styles.modeLabelActive,
-                            ]}
-                          >
-                            {opt.label}
-                          </Text>
-                          <Text style={styles.modeDesc}>{opt.desc}</Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
+          {/* Direct Timeline Body (No tabs burying Approve/Pay buttons!) */}
+          <ScrollView
+            style={styles.body}
+            contentContainerStyle={styles.bodyContent}
+            showsVerticalScrollIndicator={false}
+          >
+            {isNegotiationListLoading && historyList.length === 0 ? (
+              <View style={styles.centerBox}>
+                <ActivityIndicator size="large" color={BRAND_BLUE} />
+                <Text style={styles.centerText}>Loading negotiation timeline...</Text>
+              </View>
+            ) : historyList.length === 0 ? (
+              <View style={styles.emptyBox}>
+                <View style={styles.emptyIconCircle}>
+                  <Feather name="clock" size={28} color={BRAND_BLUE} />
                 </View>
+                <Text style={styles.emptyTitle}>No Negotiation Revisions Yet</Text>
+                <Text style={styles.emptySub}>
+                  Payment negotiation schedules proposed by Admin will appear here for
+                  your approval and payment.
+                </Text>
+              </View>
+            ) : (
+              reversedHistory.map((historyItem: any, rIdx: number) => {
+                const idx = historyList.length - 1 - rIdx;
+                const revNumber = idx + 1;
+                const parsedSchedule = parseTotalJson(historyItem.totalJson);
+                const isFull = Number(historyItem.paymentType) === 1;
+                const isActive = Number(loadedRevision) === revNumber;
+                const bothApproved =
+                  Number(historyItem.userAgreementStatus) === 1 &&
+                  Number(historyItem.crmAgreementStatus) === 1;
+                const histCaptures = capturesByHistoryId[historyItem.id] || [];
 
-                {/* --- FULL PAYMENT FORM (mode === 1) --- */}
-                {Number(paymentModeValue) === 1 && (
-                  <View style={styles.sectionCard}>
-                    <Text style={styles.sectionLabel}>Full Payment Details</Text>
-                    <View style={styles.twoCol}>
-                      <View style={{ flex: 1 }}>
-                        <View style={styles.greenTag}>
-                          <Text style={styles.greenTagText}>Potential Price</Text>
-                        </View>
-                        <View style={styles.readonlyBox}>
-                          <Text style={styles.readonlyPrice}>
-                            ₹ {formatINR(totalEstAmount)}
+                return (
+                  <TouchableOpacity
+                    key={historyItem.id || idx}
+                    activeOpacity={0.95}
+                    onPress={() => setLoadedRevision(revNumber)}
+                    style={[
+                      styles.revCard,
+                      isActive && styles.revCardLoaded,
+                      bothApproved && styles.revCardApproved,
+                    ]}
+                  >
+                    {/* Card Header Row */}
+                    <View style={styles.revHeaderRow}>
+                      <View style={styles.revTitleBadges}>
+                        <Text style={styles.revTitle}>Revision {revNumber}</Text>
+                        {isActive ? (
+                          <View style={styles.loadedPill}>
+                            <Text style={styles.loadedPillText}>LOADED</Text>
+                          </View>
+                        ) : null}
+                        <View style={styles.typePill}>
+                          <Text style={styles.typePillText}>
+                            {isFull ? 'FULL PAYMENT' : 'INSTALLMENT'}
                           </Text>
                         </View>
                       </View>
-                      <View style={{ flex: 1 }}>
-                        <View style={styles.greenTag}>
-                          <Text style={styles.greenTagText}>Tentative Date *</Text>
-                        </View>
-                        <TouchableOpacity
-                          disabled={isApproved}
-                          onPress={openCalendarForFull}
-                          style={styles.datePickerBtn}
-                        >
-                          <Feather name="calendar" size={15} color={BRAND_BLUE} />
-                          <Text
-                            style={[
-                              styles.datePickerText,
-                              !paymentTentative && { color: '#94A3B8' },
-                            ]}
-                            numberOfLines={1}
-                          >
-                            {paymentTentative
-                              ? formatDisplayDate(paymentTentative)
-                              : 'Pick Date'}
-                          </Text>
-                        </TouchableOpacity>
-                      </View>
-                    </View>
-                  </View>
-                )}
-
-                {/* --- INSTALLMENT FORM (mode === 2) --- */}
-                {Number(paymentModeValue) === 2 && (
-                  <View style={styles.sectionCard}>
-                    <View style={styles.installmentTopRow}>
-                      <View style={{ flex: 1 }}>
-                        <View style={styles.greenTag}>
-                          <Text style={styles.greenTagText}>Number of Installments</Text>
-                        </View>
-                        <View style={styles.stepperRow}>
-                          <TouchableOpacity
-                            disabled={isApproved || instCount <= 1}
-                            onPress={() =>
-                              handleInstallmentCountChange(String(Math.max(1, instCount - 1)))
-                            }
-                            style={styles.stepperBtn}
-                          >
-                            <Feather name="minus" size={16} color="#334155" />
-                          </TouchableOpacity>
-                          <TextInput
-                            editable={!isApproved}
-                            style={styles.stepperInput}
-                            keyboardType="number-pad"
-                            value={numberOfInstallments}
-                            onChangeText={handleInstallmentCountChange}
-                            maxLength={2}
-                          />
-                          <TouchableOpacity
-                            disabled={isApproved || instCount >= 24}
-                            onPress={() =>
-                              handleInstallmentCountChange(String(Math.min(24, instCount + 1)))
-                            }
-                            style={styles.stepperBtn}
-                          >
-                            <Feather name="plus" size={16} color="#334155" />
-                          </TouchableOpacity>
-                        </View>
-                      </View>
-
-                      <View style={styles.summaryPill}>
-                        <Text style={styles.summaryPillLabel}>EMI Total</Text>
-                        <Text
-                          style={[
-                            styles.summaryPillVal,
-                            hasMismatch && { color: BRAND_RED },
-                          ]}
-                        >
-                          ₹{formatINR(currentEmiSum)}
+                      {historyItem.createdAt || historyItem.created_at ? (
+                        <Text style={styles.revTimestamp}>
+                          {formatDateTime(historyItem.createdAt || historyItem.created_at)}
                         </Text>
-                        <Text style={styles.summaryPillSub}>
-                          of ₹{formatINR(totalEstAmount)}
-                        </Text>
-                      </View>
+                      ) : null}
                     </View>
 
-                    {/* Auto-fill dates bar (when count > 1) */}
-                    {instCount > 1 && !isApproved && (
-                      <View style={styles.autoFillCard}>
-                        <View style={styles.autoFillHeader}>
-                          <Feather name="zap" size={13} color="#047857" />
-                          <Text style={styles.autoFillTitle}>
-                            Auto-fill dates from Installment 1
-                          </Text>
-                        </View>
-                        <View style={styles.autoFillControls}>
-                          <TextInput
-                            style={styles.autoFillNumInput}
-                            keyboardType="number-pad"
-                            value={autoFillIntervalValue}
-                            onChangeText={(t) =>
-                              setAutoFillIntervalValue(t.replace(/\D/g, ''))
+                    {/* Total Value Row */}
+                    <View style={styles.totalValRow}>
+                      <Text style={styles.totalValLabel}>TOTAL VALUE:</Text>
+                      <Text style={styles.totalValAmount}>
+                        ₹{formatINR(historyItem.totalAmount)}
+                      </Text>
+                    </View>
+
+                    {/* Installment / Schedule List with Pay + Receipt actions */}
+                    {parsedSchedule.length > 0 ? (
+                      <View style={styles.emiList}>
+                        {parsedSchedule.map((emi: any, eIdx: number, arr: any[]) => {
+                          const emiNum = Number(emi.installmentNumber || eIdx + 1);
+                          const paidCapture = histCaptures.find(
+                            (c: any) => Number(c.instalment_id) === emiNum
+                          );
+                          const isPaid = Boolean(paidCapture);
+                          const isAdvancePaid =
+                            isPaid &&
+                            (Number(paidCapture?.total_ammount || 0) === 0 ||
+                              Number(emi.amount || 0) === 0);
+                          const hasPaidAmount = Boolean(
+                            isPaid && Number(paidCapture?.total_ammount || 0) > 0
+                          );
+                          const isReceiptApproved = Boolean(
+                            hasPaidAmount && Number(paidCapture?.receipt_approve || 0) === 1
+                          );
+                          const isPreviousPaid =
+                            eIdx === 0 ||
+                            histCaptures.some(
+                              (c: any) =>
+                                Number(c.instalment_id) ===
+                                Number(arr[eIdx - 1].installmentNumber || eIdx)
+                            );
+                          const receiptData: EmiReceiptData | null = isPaid
+                            ? {
+                                capture: paidCapture,
+                                emi,
+                                historyItem,
+                                leadId: resolvedLeadId,
+                                leadDetails: selectedLead,
+                                potentialDetails: potential,
+                                revisionNumber: revNumber,
+                              }
+                            : null;
+
+                          const handlePayPress = () => {
+                            if (isPaid) return;
+                            if (!bothApproved) {
+                              Alert.alert(
+                                'Approval Required',
+                                'Both User and Admin must approve this negotiation before making a payment.'
+                              );
+                              return;
                             }
-                            maxLength={2}
-                          />
-                          <View style={styles.intervalChipsRow}>
-                            {(['days', 'weeks', 'months'] as const).map((unit) => (
-                              <TouchableOpacity
-                                key={unit}
-                                onPress={() => setAutoFillIntervalType(unit)}
-                                style={[
-                                  styles.intervalChip,
-                                  autoFillIntervalType === unit &&
-                                    styles.intervalChipActive,
-                                ]}
-                              >
-                                <Text
+                            if (!isPreviousPaid) {
+                              const prevNum =
+                                arr[eIdx - 1]?.installmentNumber || eIdx;
+                              Alert.alert(
+                                'Sequential Payment',
+                                `Please pay Installment ${prevNum} first.`
+                              );
+                              return;
+                            }
+                            openPayMethodChoice(historyItem.id, {
+                              ...emi,
+                              installmentNumber: emiNum,
+                            });
+                          };
+
+                          return (
+                            <View
+                              key={eIdx}
+                              style={[
+                                styles.emiChip,
+                                isPaid
+                                  ? isAdvancePaid
+                                    ? styles.emiChipCredit
+                                    : styles.emiChipPaid
+                                  : styles.emiChipDefault,
+                              ]}
+                            >
+                              <View style={styles.emiTopRow}>
+                                <View
                                   style={[
-                                    styles.intervalChipText,
-                                    autoFillIntervalType === unit &&
-                                      styles.intervalChipTextActive,
+                                    styles.emiNumCircle,
+                                    isPaid
+                                      ? isAdvancePaid
+                                        ? styles.emiCircleCredit
+                                        : styles.emiCirclePaid
+                                      : styles.emiCircleDefault,
                                   ]}
                                 >
-                                  {unit.charAt(0).toUpperCase() + unit.slice(1)}
-                                </Text>
-                              </TouchableOpacity>
-                            ))}
-                          </View>
-                          <TouchableOpacity
-                            onPress={handleAutoFillDates}
-                            style={styles.applyAutoBtn}
-                          >
-                            <Text style={styles.applyAutoBtnText}>Apply</Text>
-                          </TouchableOpacity>
-                        </View>
-                      </View>
-                    )}
+                                  <Text
+                                    style={[
+                                      styles.emiNumText,
+                                      isPaid && { color: '#FFFFFF' },
+                                    ]}
+                                  >
+                                    {isPaid ? '✓' : emiNum}
+                                  </Text>
+                                </View>
 
-                    {/* Installment Cards */}
-                    {Array.from({ length: instCount }).map((_, index) => {
-                      const isMissingDate = missingDateIndices.includes(index);
-                      const displayAmt =
-                        installmentAmounts[index] !== undefined &&
-                        installmentAmounts[index] !== ''
-                          ? installmentAmounts[index]
-                          : emiAmountBase;
+                                <View style={{ flex: 1 }}>
+                                  <Text
+                                    style={[
+                                      styles.emiDateText,
+                                      isAdvancePaid
+                                        ? { color: '#B45309' }
+                                        : isPaid
+                                          ? { color: '#059669' }
+                                          : null,
+                                    ]}
+                                  >
+                                    {isPaid
+                                      ? `${
+                                          isAdvancePaid ? 'CREDIT PROCESS' : 'PAID'
+                                        } (${emi.tentativeDate || '-'})`
+                                      : emi.tentativeDate || '-'}
+                                  </Text>
+                                  <Text
+                                    style={[
+                                      styles.emiAmountText,
+                                      isPaid && { color: '#047857' },
+                                    ]}
+                                  >
+                                    ₹{formatINR(emi.amount)}
+                                  </Text>
+                                  {emi.extrapay ? (
+                                    <Text style={styles.extraPayText}>
+                                      + ₹{formatINR(emi.extrapay)} ({emi.cause || 'Extra'})
+                                    </Text>
+                                  ) : null}
+                                </View>
 
-                      return (
-                        <View key={index} style={styles.emiCard}>
-                          <View style={styles.emiHeader}>
-                            <View style={styles.emiBadge}>
-                              <Text style={styles.emiBadgeText}>
-                                Installment {index + 1}
-                              </Text>
-                            </View>
-                            {index === 0 && instCount > 1 && (
-                              <Text style={styles.emiHint}>Base date for auto-fill</Text>
-                            )}
-                          </View>
-
-                          <View style={styles.twoCol}>
-                            {/* EMI Amount */}
-                            <View style={{ flex: 1 }}>
-                              <Text style={styles.smallFieldLabel}>EMI Amount</Text>
-                              <View style={styles.currencyInputWrap}>
-                                <Text style={styles.currencyPrefix}>₹</Text>
-                                <TextInput
-                                  editable={!isApproved}
-                                  style={styles.currencyInput}
-                                  keyboardType="decimal-pad"
-                                  value={String(displayAmt)}
-                                  onFocus={() => setActiveEmiIndex(index)}
-                                  onChangeText={(v) => {
-                                    const updated = Array.from({ length: instCount }).map(
-                                      (__, i) =>
-                                        installmentAmounts[i] !== undefined
-                                          ? installmentAmounts[i]
-                                          : ''
-                                    );
-                                    updated[index] = v;
-                                    setInstallmentAmounts(updated);
-                                  }}
-                                />
+                                {bothApproved ? (
+                                  isPaid ? (
+                                    <View
+                                      style={[
+                                        styles.paidStatusPill,
+                                        isAdvancePaid
+                                          ? styles.creditPillBg
+                                          : styles.paidPillBg,
+                                      ]}
+                                    >
+                                      <Text
+                                        style={[
+                                          styles.paidStatusPillText,
+                                          isAdvancePaid
+                                            ? { color: '#92400E' }
+                                            : { color: '#047857' },
+                                        ]}
+                                      >
+                                        {isAdvancePaid ? 'Credit Process' : 'Paid'}
+                                      </Text>
+                                    </View>
+                                  ) : (
+                                    <TouchableOpacity
+                                      onPress={handlePayPress}
+                                      style={[
+                                        styles.payBtn,
+                                        !isPreviousPaid && styles.payBtnMuted,
+                                      ]}
+                                    >
+                                      <Text
+                                        style={[
+                                          styles.payBtnText,
+                                          !isPreviousPaid && { color: '#64748B' },
+                                        ]}
+                                      >
+                                        Pay
+                                      </Text>
+                                    </TouchableOpacity>
+                                  )
+                                ) : null}
                               </View>
-                            </View>
 
-                            {/* Tentative Date */}
-                            <View style={{ flex: 1 }}>
-                              <Text style={styles.smallFieldLabel}>Tentative Date *</Text>
-                              <TouchableOpacity
-                                disabled={isApproved}
-                                onPress={() => openCalendarForInstallment(index)}
-                                style={[
-                                  styles.datePickerBtn,
-                                  isMissingDate && styles.datePickerError,
-                                ]}
-                              >
-                                <Feather
-                                  name="calendar"
-                                  size={14}
-                                  color={isMissingDate ? BRAND_RED : BRAND_BLUE}
-                                />
-                                <Text
-                                  style={[
-                                    styles.datePickerText,
-                                    !installmentDates[index] && { color: '#94A3B8' },
-                                    isMissingDate && { color: BRAND_RED },
-                                  ]}
-                                  numberOfLines={1}
+                              {/* Paid receipt button OR pending approval label */}
+                              {isPaid && hasPaidAmount && isReceiptApproved && receiptData ? (
+                                <TouchableOpacity
+                                  onPress={() => setSelectedReceiptModal(receiptData)}
+                                  style={styles.viewReceiptRow}
                                 >
-                                  {installmentDates[index]
-                                    ? formatDisplayDate(installmentDates[index])
-                                    : 'Pick Date'}
-                                </Text>
-                              </TouchableOpacity>
-                            </View>
-                          </View>
-
-                          {/* Inline Mismatch Adjuster (exact parity with web) */}
-                          {hasMismatch && activeEmiIndex === index && !isApproved && (
-                            <View style={styles.mismatchBox}>
-                              <View style={styles.mismatchHeader}>
-                                <Text style={styles.mismatchText}>
-                                  Mismatch: ₹{Math.abs(mismatchDiff).toFixed(2)}{' '}
-                                  {mismatchDiff > 0 ? '(Short)' : '(Over)'}
-                                </Text>
-                                <TouchableOpacity onPress={() => setActiveEmiIndex(null)}>
-                                  <Feather name="x" size={14} color="#C2410C" />
+                                  <Feather name="file-text" size={12} color={BRAND_ORANGE} />
+                                  <Text style={styles.viewReceiptText}>View Receipt</Text>
                                 </TouchableOpacity>
-                              </View>
-                              <View style={styles.adjustBtnsRow}>
-                                {instCount > 1 && (
-                                  <TouchableOpacity
-                                    style={styles.adjustBtn}
-                                    onPress={() =>
-                                      handleInlineAdjust('evenly', index, mismatchDiff)
-                                    }
-                                  >
-                                    <Text style={styles.adjustBtnText}>Evenly</Text>
-                                  </TouchableOpacity>
-                                )}
-                                {index + 1 < instCount && (
-                                  <TouchableOpacity
-                                    style={styles.adjustBtn}
-                                    onPress={() =>
-                                      handleInlineAdjust('next', index, mismatchDiff)
-                                    }
-                                  >
-                                    <Text style={styles.adjustBtnText}>Next EMI</Text>
-                                  </TouchableOpacity>
-                                )}
-                                {index < instCount - 1 && (
-                                  <TouchableOpacity
-                                    style={styles.adjustBtn}
-                                    onPress={() =>
-                                      handleInlineAdjust('last', index, mismatchDiff)
-                                    }
-                                  >
-                                    <Text style={styles.adjustBtnText}>Last EMI</Text>
-                                  </TouchableOpacity>
-                                )}
-                                {mismatchDiff > 0 && instCount < 24 && (
-                                  <TouchableOpacity
-                                    style={styles.adjustBtnPrimary}
-                                    onPress={() =>
-                                      handleInlineAdjust('new', index, mismatchDiff)
-                                    }
-                                  >
-                                    <Text style={styles.adjustBtnPrimaryText}>+ New EMI</Text>
-                                  </TouchableOpacity>
-                                )}
-                              </View>
+                              ) : isPaid && hasPaidAmount && !isReceiptApproved ? (
+                                <View style={styles.awaitingReceiptRow}>
+                                  <Text style={styles.awaitingReceiptText}>
+                                    Awaiting Admin Receipt Approval
+                                  </Text>
+                                </View>
+                              ) : null}
+                            </View>
+                          );
+                        })}
+                      </View>
+                    ) : null}
+
+                    {/* Footer Status & Front-facing Approve + Discuss Buttons */}
+                    <View style={styles.cardFooter}>
+                      <View style={styles.badgesWrap}>
+                        <View style={styles.badgePair}>
+                          <Text style={styles.badgePrefix}>USER:</Text>
+                          {Number(historyItem.userAgreementStatus) === 1 ? (
+                            <View style={[styles.badgeChip, styles.badgeApprovedGreen]}>
+                              <Text style={styles.badgeApprovedGreenText}>Approved</Text>
+                            </View>
+                          ) : Number(historyItem.userAgreementStatus) === 2 ? (
+                            <View style={[styles.badgeChip, styles.badgeRejected]}>
+                              <Text style={styles.badgeRejectedText}>Rejected</Text>
+                            </View>
+                          ) : (
+                            <View style={[styles.badgeChip, styles.badgePending]}>
+                              <Text style={styles.badgePendingText}>Pending</Text>
                             </View>
                           )}
                         </View>
-                      );
-                    })}
-                  </View>
-                )}
 
-                {/* Loaded Revision Indicator */}
-                {loadedRevision !== null && (
-                  <View style={styles.loadedRevBanner}>
-                    <Text style={styles.loadedRevText}>
-                      Loaded from Revision #{loadedRevision}
-                    </Text>
-                    <TouchableOpacity onPress={() => setLoadedRevision(null)}>
-                      <Feather name="x" size={15} color={BRAND_BLUE} />
-                    </TouchableOpacity>
-                  </View>
-                )}
-              </ScrollView>
-
-              {/* Footer Submit Button */}
-              <View style={styles.footer}>
-                <TouchableOpacity
-                  activeOpacity={0.85}
-                  disabled={isSavingPayment || isApproved || paymentModeValue === ''}
-                  onPress={() => handleSavePaymentDetails(false)}
-                  style={[
-                    styles.submitBtn,
-                    (isSavingPayment || isApproved || paymentModeValue === '') &&
-                      styles.submitBtnDisabled,
-                  ]}
-                >
-                  {isSavingPayment ? (
-                    <ActivityIndicator size="small" color="#FFFFFF" />
-                  ) : (
-                    <Feather
-                      name={isApproved ? 'lock' : 'send'}
-                      size={16}
-                      color="#FFFFFF"
-                    />
-                  )}
-                  <Text style={styles.submitBtnText}>
-                    {isApproved
-                      ? 'Locked (Approved)'
-                      : isSavingPayment
-                      ? 'Saving...'
-                      : 'Propose Payment Terms'}
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            </KeyboardAvoidingView>
-          ) : (
-            /* TAB 2: TIMELINE (NEGOTIATION HISTORY) */
-            <ScrollView
-              style={styles.body}
-              contentContainerStyle={styles.bodyContent}
-              showsVerticalScrollIndicator={false}
-            >
-              {isNegotiationListLoading ? (
-                <View style={styles.centerBox}>
-                  <ActivityIndicator size="large" color={BRAND_BLUE} />
-                  <Text style={styles.centerText}>Loading negotiation history...</Text>
-                </View>
-              ) : !negotiationList || negotiationList.length === 0 ? (
-                <View style={styles.emptyBox}>
-                  <View style={styles.emptyIconCircle}>
-                    <Feather name="clock" size={28} color={BRAND_BLUE} />
-                  </View>
-                  <Text style={styles.emptyTitle}>No Proposals Yet</Text>
-                  <Text style={styles.emptySub}>
-                    Configure your payment terms in the Payment Terms tab and submit a
-                    proposal.
-                  </Text>
-                </View>
-              ) : (
-                negotiationList.map((rev: any, idx: number) => {
-                  const revNumber = idx + 1;
-                  const items = parseTotalJson(rev.totalJson);
-                  const isFull = Number(rev.paymentType) === 1;
-                  const userMeta = getAgreementMeta(rev.userAgreementStatus);
-                  const adminMeta = getAgreementMeta(rev.crmAgreementStatus);
-                  const bothApproved =
-                    Number(rev.userAgreementStatus) === 1 &&
-                    Number(rev.crmAgreementStatus) === 1;
-                  const isActiveLoaded = loadedRevision === revNumber;
-
-                  return (
-                    <View
-                      key={rev.id || idx}
-                      style={[
-                        styles.revCard,
-                        bothApproved && styles.revCardApproved,
-                        isActiveLoaded && styles.revCardActive,
-                      ]}
-                    >
-                      {/* Top Row */}
-                      <View style={styles.revTopRow}>
-                        <View style={styles.revNumBadge}>
-                          <Text style={styles.revNumText}>Revision #{revNumber}</Text>
+                        <View style={styles.badgePair}>
+                          <Text style={styles.badgePrefix}>ADMIN:</Text>
+                          {Number(historyItem.crmAgreementStatus) === 1 ? (
+                            <View style={[styles.badgeChip, styles.badgeApprovedBlue]}>
+                              <Text style={styles.badgeApprovedBlueText}>Approved</Text>
+                            </View>
+                          ) : (
+                            <View style={[styles.badgeChip, styles.badgePending]}>
+                              <Text style={styles.badgePendingText}>Pending</Text>
+                            </View>
+                          )}
                         </View>
-                        <View style={styles.revTypePill}>
-                          <Text style={styles.revTypeText}>
-                            {isFull
-                              ? 'Full Payment'
-                              : `Installments (${items.length})`}
-                          </Text>
-                        </View>
-                        <Text style={styles.revTotalText}>
-                          ₹{formatINR(rev.totalAmount)}
-                        </Text>
                       </View>
 
-                      {rev.createdAt || rev.created_at ? (
-                        <Text style={styles.revDateText}>
-                          {formatDateTime(rev.createdAt || rev.created_at)}
-                        </Text>
-                      ) : null}
-
-                      {/* Status Badges */}
-                      <View style={styles.statusRow}>
-                        <View
-                          style={[
-                            styles.statusPill,
-                            { backgroundColor: userMeta.bg, borderColor: userMeta.border },
-                          ]}
-                        >
-                          <Text style={[styles.statusPillText, { color: userMeta.text }]}>
-                            You: {userMeta.label}
-                          </Text>
-                        </View>
-                        <View
-                          style={[
-                            styles.statusPill,
-                            { backgroundColor: adminMeta.bg, borderColor: adminMeta.border },
-                          ]}
-                        >
-                          <Text style={[styles.statusPillText, { color: adminMeta.text }]}>
-                            Admin: {adminMeta.label}
-                          </Text>
-                        </View>
-                        {bothApproved && (
-                          <View style={styles.finalApprovedPill}>
-                            <Ionicons name="checkmark-done" size={12} color="#FFFFFF" />
-                            <Text style={styles.finalApprovedText}>Final</Text>
-                          </View>
-                        )}
-                      </View>
-
-                      {/* Schedule Breakdown */}
-                      <View style={styles.scheduleList}>
-                        {items.map((inst: any, iIdx: number) => (
-                          <View key={iIdx} style={styles.scheduleRow}>
-                            <Text style={styles.scheduleLabel}>
-                              {isFull
-                                ? 'Full Payment'
-                                : `EMI #${inst.installmentNumber || iIdx + 1}`}
-                            </Text>
-                            <Text style={styles.scheduleDate}>
-                              {formatDisplayDate(inst.tentativeDate)}
-                            </Text>
-                            <Text style={styles.scheduleAmt}>
-                              ₹{formatINR(inst.amount)}
-                            </Text>
-                          </View>
-                        ))}
-                      </View>
-
-                      {/* Action Buttons */}
-                      <View style={styles.revActionsRow}>
-                        {!isApproved && (
+                      <View style={styles.footerActions}>
+                        {/* Front-facing User Approve button matching CRM PaymentMode.tsx */}
+                        {!isAnyApproved && Number(historyItem.userAgreementStatus) === 0 ? (
                           <TouchableOpacity
-                            style={styles.revBtnOutline}
-                            onPress={() => handleSelectRevision(rev, revNumber)}
+                            disabled={isUpdatingStatus}
+                            onPress={() => handleUserApprove(historyItem.id)}
+                            style={[
+                              styles.approveBtn,
+                              isUpdatingStatus && { opacity: 0.55 },
+                            ]}
                           >
-                            <Feather name="edit-2" size={12} color={BRAND_BLUE} />
-                            <Text style={styles.revBtnOutlineText}>Load</Text>
+                            {isUpdatingStatus ? (
+                              <ActivityIndicator size="small" color="#FFFFFF" />
+                            ) : (
+                              <Feather name="check" size={13} color="#FFFFFF" />
+                            )}
+                            <Text style={styles.approveBtnText}>Approve</Text>
                           </TouchableOpacity>
-                        )}
-
-                        {!isApproved && Number(rev.userAgreementStatus) !== 1 && (
-                          <TouchableOpacity
-                            disabled={isUpdatingNegotiationStatus}
-                            style={styles.revBtnApprove}
-                            onPress={() => handleStatusAction(rev, 1)}
-                          >
-                            <Feather name="check" size={12} color="#FFFFFF" />
-                            <Text style={styles.revBtnApproveText}>Approve</Text>
-                          </TouchableOpacity>
-                        )}
-
-                        {!isApproved && Number(rev.userAgreementStatus) !== 2 && (
-                          <TouchableOpacity
-                            disabled={isUpdatingNegotiationStatus}
-                            style={styles.revBtnNegotiate}
-                            onPress={() => handleStatusAction(rev, 2)}
-                          >
-                            <Feather name="repeat" size={12} color="#B45309" />
-                            <Text style={styles.revBtnNegotiateText}>Negotiate</Text>
-                          </TouchableOpacity>
-                        )}
+                        ) : null}
 
                         <TouchableOpacity
-                          style={styles.revBtnChat}
-                          onPress={() => openNegotiationChat(rev, revNumber)}
+                          onPress={() => openNegotiationChat(historyItem, revNumber)}
+                          style={styles.discussBtn}
                         >
                           <Ionicons
                             name="chatbubble-ellipses-outline"
-                            size={13}
-                            color="#475569"
+                            size={14}
+                            color={BRAND_BLUE}
                           />
-                          <Text style={styles.revBtnChatText}>Chat</Text>
+                          <Text style={styles.discussBtnText}>Discuss</Text>
                         </TouchableOpacity>
-
-                        {!isApproved && Number(rev.crmAgreementStatus) !== 1 && (
-                          <TouchableOpacity
-                            style={styles.revBtnDelete}
-                            onPress={() => handleDeleteRevision(rev, revNumber)}
-                          >
-                            <Feather name="trash-2" size={12} color={BRAND_RED} />
-                          </TouchableOpacity>
-                        )}
                       </View>
                     </View>
-                  );
-                })
-              )}
-            </ScrollView>
-          )}
+
+                    {/* Captured Payments Section */}
+                    {histCaptures.length > 0 ? (
+                      <View style={styles.capturesSection}>
+                        <Text style={styles.capturesTitle}>CAPTURED PAYMENTS</Text>
+                        <View style={{ gap: 8 }}>
+                          {histCaptures.map((capture: any, cIdx: number) => {
+                            const matchedEmi = parsedSchedule.find(
+                              (e: any) =>
+                                Number(e.installmentNumber) === Number(capture.instalment_id)
+                            );
+                            const tentativeDate = matchedEmi?.tentativeDate || 'N/A';
+                            const capAmt = Number(capture.total_ammount || 0);
+                            const capReceiptApproved = Number(capture.receipt_approve || 0) === 1;
+
+                            return (
+                              <View key={capture.id || cIdx} style={styles.captureRow}>
+                                <View style={styles.captureLeft}>
+                                  <View style={styles.captureInstCircle}>
+                                    <Text style={styles.captureInstText}>
+                                      {capture.instalment_id}
+                                    </Text>
+                                  </View>
+                                  <View style={{ flex: 1 }}>
+                                    <Text style={styles.captureDateText}>
+                                      Captured:{' '}
+                                      {formatDateTime(
+                                        capture.created_at ||
+                                          capture.createdAt ||
+                                          capture.payment_date
+                                      )}
+                                    </Text>
+                                    <Text style={styles.captureRefText}>
+                                      Tentative Date: {tentativeDate}
+                                      {capture.rezorpay_id ? ` • Ref: ${capture.rezorpay_id}` : ''}
+                                    </Text>
+                                  </View>
+                                </View>
+
+                                <View style={styles.captureBadgesRow}>
+                                  {capAmt > 0 && capReceiptApproved ? (
+                                    <TouchableOpacity
+                                      onPress={() =>
+                                        setSelectedReceiptModal({
+                                          capture,
+                                          emi: matchedEmi || {
+                                            installmentNumber: capture.instalment_id,
+                                            tentativeDate,
+                                            amount: capture.total_ammount,
+                                          },
+                                          historyItem,
+                                          leadId: resolvedLeadId,
+                                          leadDetails: selectedLead,
+                                          potentialDetails: potential,
+                                          revisionNumber: revNumber,
+                                        })
+                                      }
+                                      style={styles.captureReceiptBtn}
+                                    >
+                                      <Text style={styles.captureReceiptBtnText}>Receipt</Text>
+                                    </TouchableOpacity>
+                                  ) : null}
+
+                                  {capAmt === 0 ? (
+                                    <View style={styles.capBadgeAmber}>
+                                      <Text style={styles.capBadgeAmberText}>CREDIT PROCESS</Text>
+                                    </View>
+                                  ) : null}
+
+                                  <Text style={styles.captureAmtText}>
+                                    ₹{formatINR(capture.total_ammount)}
+                                  </Text>
+
+                                  {capAmt > 0 ? (
+                                    capReceiptApproved ? (
+                                      <View style={styles.capBadgeGreen}>
+                                        <Text style={styles.capBadgeGreenText}>
+                                          RECEIPT APPROVED
+                                        </Text>
+                                      </View>
+                                    ) : (
+                                      <View style={styles.capBadgeAmber}>
+                                        <Text style={styles.capBadgeAmberText}>
+                                          RECEIPT PENDING
+                                        </Text>
+                                      </View>
+                                    )
+                                  ) : null}
+
+                                  {Number(capture.confirm_by_admin) === 1 ? (
+                                    <View style={styles.capBadgeGreen}>
+                                      <Text style={styles.capBadgeGreenText}>ACCEPTED</Text>
+                                    </View>
+                                  ) : (
+                                    <View style={styles.capBadgeSlate}>
+                                      <Text style={styles.capBadgeSlateText}>PENDING APPROVAL</Text>
+                                    </View>
+                                  )}
+                                </View>
+                              </View>
+                            );
+                          })}
+                        </View>
+                      </View>
+                    ) : null}
+                  </TouchableOpacity>
+                );
+              })
+            )}
+          </ScrollView>
         </View>
       </View>
 
-      {/* Calendar Date Picker Modal */}
-      <Modal
-        visible={calendarConfig.visible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setCalendarConfig((p) => ({ ...p, visible: false }))}
-      >
-        <View style={styles.calOverlay}>
-          <View style={styles.calCard}>
-            <View style={styles.calHeader}>
-              <Text style={styles.calTitle}>{calendarConfig.title}</Text>
-              <TouchableOpacity
-                onPress={() => setCalendarConfig((p) => ({ ...p, visible: false }))}
-              >
-                <Ionicons name="close" size={22} color="#475569" />
-              </TouchableOpacity>
-            </View>
-            <Calendar
-              minDate={calendarConfig.minDate}
-              markedDates={
-                calendarConfig.current
-                  ? {
-                      [calendarConfig.current]: {
-                        selected: true,
-                        selectedColor: BRAND_ORANGE,
-                      },
-                    }
-                  : undefined
-              }
-              onDayPress={onCalendarDayPress}
-              theme={{
-                todayTextColor: BRAND_ORANGE,
-                arrowColor: BRAND_ORANGE,
-                selectedDayBackgroundColor: BRAND_ORANGE,
-              }}
-            />
-          </View>
-        </View>
-      </Modal>
+      {/* Wallet & Payment Source Choice Modal */}
+      <PaySourceModal
+        paySourceModal={paySourceModal}
+        setPaySourceModal={setPaySourceModal}
+        walletSourcesData={walletSourcesData}
+        walletSourcesLoading={walletSourcesLoading}
+        walletSourcesError={walletSourcesError}
+        isPayingWallet={isPayingWallet}
+        payingCreditId={payingCreditId}
+        leadDetails={selectedLead}
+        onPayFromWalletCredit={handlePayFromWalletCredit}
+        onInitiateRazorpayQr={handleInitiateRazorpayQr}
+      />
 
-      {/* Price Mismatch Modal (exact parity with web) */}
-      <Modal
-        visible={showPriceMismatchModal}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowPriceMismatchModal(false)}
-      >
-        <View style={styles.calOverlay}>
-          <View style={styles.mismatchModalCard}>
-            <View style={styles.mismatchModalIcon}>
-              <Ionicons name="alert-circle" size={34} color={BRAND_RED} />
-            </View>
-            <Text style={styles.mismatchModalTitle}>Price Mismatch!</Text>
-            <Text style={styles.mismatchModalBody}>
-              Sum of EMIs (₹{mismatchSum.toFixed(2)}) doesn't match total amount (₹
-              {mismatchAmount.toFixed(2)}).
-            </Text>
-            <TouchableOpacity
-              style={styles.mismatchModalBtn}
-              onPress={() => setShowPriceMismatchModal(false)}
-            >
-              <Text style={styles.mismatchModalBtnText}>Adjust Manually</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
+      {/* Razorpay QR Payment Modal */}
+      <QrPaymentModal
+        qrSession={qrSession}
+        qrSecondsLeft={qrSecondsLeft}
+        isCheckingQr={isCheckingQr}
+        onCloseQr={handleCloseQrModal}
+        onDismissQr={() => setQrSession(null)}
+        onRetryQr={handleInitiateRazorpayQr}
+        onVerifyQr={verifyQrStatusOnce}
+      />
 
-      {/* Negotiation Chat Modal */}
+      {/* Customer Payment Receipt Modal */}
+      <PaymentReceiptModal
+        data={selectedReceiptModal}
+        onClose={() => setSelectedReceiptModal(null)}
+      />
+
+      {/* Discuss Pricing Chat Modal (exact CRM payload: { chat: 'user', comment }) */}
       <Modal
         visible={!!chatNegotiation}
         transparent
@@ -1340,20 +997,42 @@ export const PaymentNegotiationModal: React.FC<PaymentNegotiationModalProps> = (
             style={styles.chatSheet}
           >
             <View style={styles.header}>
-              <View>
-                <Text style={styles.headerTitle}>
-                  Negotiation Chat · Revision #{chatNegotiation?.revNumber}
-                </Text>
-                <Text style={styles.headerSub}>Discuss payment terms with Admin</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <View style={styles.chatIconCircle}>
+                  <Ionicons name="chatbubble-ellipses" size={16} color={BRAND_BLUE} />
+                </View>
+                <View>
+                  <Text style={styles.headerTitle}>Discuss Pricing</Text>
+                  <Text style={styles.headerSub}>
+                    With SST Admin · Revision #{chatNegotiation?.revNumber}
+                  </Text>
+                </View>
               </View>
-              <TouchableOpacity onPress={() => setChatNegotiation(null)}>
-                <Ionicons name="close-circle-outline" size={26} color="#64748B" />
-              </TouchableOpacity>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <TouchableOpacity
+                  onPress={() =>
+                    chatNegotiation?.id && loadChat(chatNegotiation.id)
+                  }
+                  style={styles.closeBtn}
+                >
+                  <Feather name="refresh-cw" size={16} color="#64748B" />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => setChatNegotiation(null)}
+                  style={styles.closeBtn}
+                >
+                  <Ionicons name="close-circle-outline" size={26} color="#64748B" />
+                </TouchableOpacity>
+              </View>
             </View>
 
             <ScrollView
+              ref={chatScrollRef}
               style={styles.chatScroll}
               contentContainerStyle={{ padding: 14, gap: 10 }}
+              onContentSizeChange={() =>
+                chatScrollRef.current?.scrollToEnd({ animated: true })
+              }
               showsVerticalScrollIndicator={false}
             >
               {isChatLoading ? (
@@ -1364,48 +1043,45 @@ export const PaymentNegotiationModal: React.FC<PaymentNegotiationModalProps> = (
                 />
               ) : chatMessages.length === 0 ? (
                 <View style={styles.emptyBox}>
-                  <Text style={styles.emptySub}>
-                    No messages yet. Start the conversation below.
-                  </Text>
+                  <Ionicons
+                    name="chatbubble-ellipses-outline"
+                    size={28}
+                    color="#94A3B8"
+                  />
+                  <Text style={styles.emptySub}>No discussion yet</Text>
                 </View>
               ) : (
                 chatMessages.map((msg: any, mIdx: number) => {
-                  const isMine =
-                    String(msg.sender || '').toLowerCase() === 'user' ||
-                    String(msg.sender || '').toLowerCase() === 'partner';
+                  const senderRole = String(msg.chat || msg.sender || '').toLowerCase();
+                  const isMine = senderRole === 'user' || senderRole === 'partner';
+                  const textBody = msg.comment || msg.message || msg.text || '';
+                  const msgTime = msg.createdAt || msg.created_at;
+
                   return (
                     <View
                       key={mIdx}
                       style={[
-                        styles.chatBubble,
-                        isMine ? styles.chatBubbleMine : styles.chatBubbleOther,
+                        styles.chatBubbleWrap,
+                        isMine ? { alignItems: 'flex-end' } : { alignItems: 'flex-start' },
                       ]}
                     >
-                      <Text
+                      <View
                         style={[
-                          styles.chatSender,
-                          isMine && { color: '#FED7AA' },
+                          styles.chatBubble,
+                          isMine ? styles.chatBubbleMine : styles.chatBubbleOther,
                         ]}
                       >
-                        {msg.senderName || (isMine ? 'You' : 'Admin')}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.chatMsgText,
-                          isMine && { color: '#FFFFFF' },
-                        ]}
-                      >
-                        {msg.message || msg.text || ''}
-                      </Text>
-                      {msg.createdAt ? (
                         <Text
                           style={[
-                            styles.chatTime,
-                            isMine && { color: '#FFEDD5' },
+                            styles.chatMsgText,
+                            isMine && { color: '#FFFFFF' },
                           ]}
                         >
-                          {formatDateTime(msg.createdAt)}
+                          {textBody}
                         </Text>
+                      </View>
+                      {msgTime ? (
+                        <Text style={styles.chatTime}>{parseChatTime(msgTime)}</Text>
                       ) : null}
                     </View>
                   );
@@ -1416,14 +1092,16 @@ export const PaymentNegotiationModal: React.FC<PaymentNegotiationModalProps> = (
             <View style={styles.chatInputBar}>
               <TextInput
                 style={styles.chatInput}
-                placeholder="Type a message..."
+                placeholder="Write a message..."
                 placeholderTextColor="#94A3B8"
                 value={chatInput}
                 onChangeText={setChatInput}
+                onSubmitEditing={handleSendMessage}
+                returnKeyType="send"
               />
               <TouchableOpacity
                 disabled={isSendingChat || !chatInput.trim()}
-                onPress={handleSendChat}
+                onPress={handleSendMessage}
                 style={[
                   styles.chatSendBtn,
                   (!chatInput.trim() || isSendingChat) && { opacity: 0.5 },
@@ -1485,51 +1163,48 @@ const styles = StyleSheet.create({
   closeBtn: {
     padding: 4,
   },
-  approvedBanner: {
+  timelineTopBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    backgroundColor: '#DCFCE7',
+    justifyContent: 'space-between',
     paddingHorizontal: 16,
-    paddingVertical: 9,
-    borderBottomWidth: 1,
-    borderBottomColor: '#BBF7D0',
-  },
-  approvedBannerText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#15803D',
-    flex: 1,
-  },
-  tabRow: {
-    flexDirection: 'row',
+    paddingVertical: 11,
     backgroundColor: '#FFFFFF',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    gap: 10,
     borderBottomWidth: 1,
     borderBottomColor: '#E2E8F0',
   },
-  tabBtn: {
-    flex: 1,
+  timelineHeadingWrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 10,
-    borderRadius: 10,
-    backgroundColor: '#F1F5F9',
+    gap: 8,
   },
-  tabBtnActive: {
+  blueAccentBar: {
+    width: 3,
+    height: 16,
     backgroundColor: BRAND_BLUE,
+    borderRadius: 2,
   },
-  tabBtnText: {
-    fontSize: 13,
+  timelineHeading: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#334155',
+    letterSpacing: 0.4,
+  },
+  reloadBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    backgroundColor: '#EFF6FF',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 7,
+  },
+  reloadBtnText: {
+    fontSize: 11,
     fontWeight: '700',
-    color: '#475569',
-  },
-  tabBtnTextActive: {
-    color: '#FFFFFF',
+    color: BRAND_BLUE,
   },
   body: {
     flex: 1,
@@ -1539,413 +1214,8 @@ const styles = StyleSheet.create({
     paddingBottom: 32,
     gap: 14,
   },
-  sectionCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    gap: 12,
-  },
-  sectionLabel: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#0F172A',
-  },
-  modeGrid: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  modeCard: {
-    flex: 1,
-    borderWidth: 1.5,
-    borderColor: '#E2E8F0',
-    borderRadius: 14,
-    padding: 12,
-    backgroundColor: '#F8FAFC',
-  },
-  modeCardActive: {
-    borderColor: BRAND_BLUE,
-    backgroundColor: '#EFF6FF',
-  },
-  modeCardTop: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  modeIconWrap: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    backgroundColor: '#DBEAFE',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modeIconWrapActive: {
-    backgroundColor: BRAND_BLUE,
-  },
-  radioOuter: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    borderWidth: 2,
-    borderColor: '#CBD5E1',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  radioOuterActive: {
-    borderColor: BRAND_BLUE,
-  },
-  radioInner: {
-    width: 9,
-    height: 9,
-    borderRadius: 5,
-    backgroundColor: BRAND_BLUE,
-  },
-  modeLabel: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#1E293B',
-  },
-  modeLabelActive: {
-    color: '#1D4ED8',
-  },
-  modeDesc: {
-    fontSize: 11,
-    color: '#64748B',
-    marginTop: 3,
-    lineHeight: 15,
-  },
-  twoCol: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  greenTag: {
-    alignSelf: 'flex-start',
-    backgroundColor: '#ECFDF5',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-    marginBottom: 6,
-  },
-  greenTagText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#047857',
-  },
-  readonlyBox: {
-    height: 44,
-    borderRadius: 10,
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    justifyContent: 'center',
-    paddingHorizontal: 12,
-  },
-  readonlyPrice: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#0F172A',
-  },
-  datePickerBtn: {
-    height: 44,
-    borderRadius: 10,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 10,
-    gap: 7,
-  },
-  datePickerError: {
-    borderColor: BRAND_RED,
-    backgroundColor: '#FEF2F2',
-  },
-  datePickerText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#0F172A',
-    flex: 1,
-  },
-  installmentTopRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    justifyContent: 'space-between',
-    gap: 12,
-  },
-  stepperRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  stepperBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    backgroundColor: '#F8FAFC',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stepperInput: {
-    width: 56,
-    height: 38,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    textAlign: 'center',
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#0F172A',
-    backgroundColor: '#FFFFFF',
-  },
-  summaryPill: {
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    alignItems: 'flex-end',
-  },
-  summaryPillLabel: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#64748B',
-    textTransform: 'uppercase',
-  },
-  summaryPillVal: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: BRAND_GREEN,
-  },
-  summaryPillSub: {
-    fontSize: 10,
-    color: '#64748B',
-  },
-  autoFillCard: {
-    backgroundColor: '#ECFDF5',
-    borderRadius: 12,
-    padding: 10,
-    borderWidth: 1,
-    borderColor: '#A7F3D0',
-    gap: 8,
-  },
-  autoFillHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  autoFillTitle: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#065F46',
-  },
-  autoFillControls: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    flexWrap: 'wrap',
-  },
-  autoFillNumInput: {
-    width: 40,
-    height: 32,
-    borderRadius: 8,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#6EE7B7',
-    textAlign: 'center',
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#0F172A',
-    paddingVertical: 0,
-  },
-  intervalChipsRow: {
-    flexDirection: 'row',
-    gap: 4,
-    flex: 1,
-  },
-  intervalChip: {
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    borderRadius: 7,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-  },
-  intervalChipActive: {
-    backgroundColor: '#059669',
-    borderColor: '#059669',
-  },
-  intervalChipText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#334155',
-  },
-  intervalChipTextActive: {
-    color: '#FFFFFF',
-  },
-  applyAutoBtn: {
-    backgroundColor: '#047857',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 8,
-  },
-  applyAutoBtnText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#FFFFFF',
-  },
-  emiCard: {
-    backgroundColor: '#F8FAFC',
-    borderRadius: 12,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    gap: 8,
-  },
-  emiHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  emiBadge: {
-    backgroundColor: '#DBEAFE',
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  emiBadgeText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#1E40AF',
-  },
-  emiHint: {
-    fontSize: 10,
-    color: '#64748B',
-    fontWeight: '600',
-  },
-  smallFieldLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#475569',
-    marginBottom: 4,
-  },
-  currencyInputWrap: {
-    height: 44,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    backgroundColor: '#FFFFFF',
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 10,
-  },
-  currencyPrefix: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#64748B',
-    marginRight: 4,
-  },
-  currencyInput: {
-    flex: 1,
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#0F172A',
-    paddingVertical: 0,
-  },
-  mismatchBox: {
-    marginTop: 4,
-    backgroundColor: '#FFF7ED',
-    borderWidth: 1,
-    borderColor: '#FDBA74',
-    borderRadius: 10,
-    padding: 10,
-    gap: 8,
-  },
-  mismatchHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  mismatchText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#9A3412',
-  },
-  adjustBtnsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  adjustBtn: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#FDBA74',
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 7,
-  },
-  adjustBtnText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#C2410C',
-  },
-  adjustBtnPrimary: {
-    backgroundColor: BRAND_ORANGE,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 7,
-  },
-  adjustBtnPrimaryText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  loadedRevBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#EFF6FF',
-    borderWidth: 1,
-    borderColor: '#BFDBFE',
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    borderRadius: 10,
-  },
-  loadedRevText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#1D4ED8',
-  },
-  footer: {
-    padding: 14,
-    backgroundColor: '#FFFFFF',
-    borderTopWidth: 1,
-    borderTopColor: '#E2E8F0',
-  },
-  submitBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: BRAND_ORANGE,
-    paddingVertical: 13,
-    borderRadius: 12,
-  },
-  submitBtnDisabled: {
-    backgroundColor: '#94A3B8',
-  },
-  submitBtnText: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#FFFFFF',
-  },
   centerBox: {
-    paddingVertical: 50,
+    paddingVertical: 48,
     alignItems: 'center',
     gap: 10,
   },
@@ -1961,15 +1231,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderWidth: 1,
     borderColor: '#E2E8F0',
+    gap: 8,
   },
   emptyIconCircle: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
+    width: 54,
+    height: 54,
+    borderRadius: 27,
     backgroundColor: '#EFF6FF',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 12,
+    marginBottom: 4,
   },
   emptyTitle: {
     fontSize: 15,
@@ -1980,334 +1251,500 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#64748B',
     textAlign: 'center',
-    marginTop: 5,
     lineHeight: 18,
   },
   revCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 16,
+    borderRadius: 14,
     padding: 14,
-    borderWidth: 1,
+    borderWidth: 1.5,
     borderColor: '#E2E8F0',
     gap: 10,
   },
-  revCardApproved: {
-    borderColor: '#86EFAC',
-    backgroundColor: '#F0FDF4',
-  },
-  revCardActive: {
+  revCardLoaded: {
     borderColor: BRAND_BLUE,
-    borderWidth: 1.5,
+    shadowColor: BRAND_BLUE,
+    shadowOpacity: 0.08,
+    shadowRadius: 6,
+    elevation: 2,
   },
-  revTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+  revCardApproved: {
+    borderColor: BRAND_BLUE,
   },
-  revNumBadge: {
-    backgroundColor: '#EFF6FF',
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 8,
-  },
-  revNumText: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#1D4ED8',
-  },
-  revTypePill: {
-    backgroundColor: '#F1F5F9',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-  },
-  revTypeText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#334155',
-  },
-  revTotalText: {
-    marginLeft: 'auto',
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#0F172A',
-  },
-  revDateText: {
-    fontSize: 11,
-    color: '#64748B',
-  },
-  statusRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    alignItems: 'center',
-  },
-  statusPill: {
-    borderWidth: 1,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 7,
-  },
-  statusPillText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  finalApprovedPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: BRAND_GREEN,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 7,
-  },
-  finalApprovedText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#FFFFFF',
-  },
-  scheduleList: {
-    backgroundColor: '#F8FAFC',
-    borderRadius: 10,
-    padding: 10,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    gap: 6,
-  },
-  scheduleRow: {
+  revHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-  },
-  scheduleLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#334155',
-    flex: 1,
-  },
-  scheduleDate: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#64748B',
-    marginRight: 12,
-  },
-  scheduleAmt: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#0F172A',
-  },
-  revActionsRow: {
-    flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
-    paddingTop: 4,
-    borderTopWidth: 1,
-    borderTopColor: '#F1F5F9',
+    gap: 6,
   },
-  revBtnOutline: {
+  revTitleBadges: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#BFDBFE',
-    backgroundColor: '#EFF6FF',
+    flexWrap: 'wrap',
+    gap: 6,
   },
-  revBtnOutlineText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: BRAND_BLUE,
-  },
-  revBtnApprove: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: BRAND_GREEN,
-  },
-  revBtnApproveText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  revBtnNegotiate: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: '#FEF3C7',
-    borderWidth: 1,
-    borderColor: '#FDE68A',
-  },
-  revBtnNegotiateText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#B45309',
-  },
-  revBtnChat: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: '#F1F5F9',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  revBtnChatText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#475569',
-  },
-  revBtnDelete: {
-    marginLeft: 'auto',
-    paddingHorizontal: 9,
-    paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: '#FEF2F2',
-    borderWidth: 1,
-    borderColor: '#FECACA',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  calOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.55)',
-    justifyContent: 'center',
-    padding: 18,
-  },
-  calCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 18,
-    overflow: 'hidden',
-    paddingBottom: 10,
-  },
-  calHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
-  },
-  calTitle: {
+  revTitle: {
     fontSize: 14,
     fontWeight: '800',
     color: '#0F172A',
   },
-  mismatchModalCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 18,
-    padding: 22,
-    alignItems: 'center',
+  loadedPill: {
+    backgroundColor: BRAND_BLUE,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 5,
   },
-  mismatchModalIcon: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: '#FEF2F2',
+  loadedPillText: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    letterSpacing: 0.4,
+  },
+  typePill: {
+    backgroundColor: '#F3E8FF',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 5,
+  },
+  typePillText: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#7E22CE',
+    letterSpacing: 0.3,
+  },
+  revTimestamp: {
+    fontSize: 10,
+    color: '#94A3B8',
+    fontWeight: '600',
+  },
+  totalValRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  totalValLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#64748B',
+  },
+  totalValAmount: {
+    fontSize: 15,
+    fontWeight: '900',
+    color: '#0F172A',
+  },
+  emiList: {
+    gap: 8,
+  },
+  emiChip: {
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 10,
+    gap: 6,
+  },
+  emiChipDefault: {
+    backgroundColor: '#F8FAFC',
+    borderColor: '#E2E8F0',
+  },
+  emiChipPaid: {
+    backgroundColor: '#ECFDF5',
+    borderColor: '#6EE7B7',
+  },
+  emiChipCredit: {
+    backgroundColor: '#FFFBEB',
+    borderColor: '#FCD34D',
+  },
+  emiTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  emiNumCircle: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 12,
   },
-  mismatchModalTitle: {
-    fontSize: 18,
+  emiCircleDefault: {
+    backgroundColor: '#FFFFFF',
+    borderColor: '#CBD5E1',
+  },
+  emiCirclePaid: {
+    backgroundColor: '#10B981',
+    borderColor: '#059669',
+  },
+  emiCircleCredit: {
+    backgroundColor: '#F59E0B',
+    borderColor: '#D97706',
+  },
+  emiNumText: {
+    fontSize: 10,
     fontWeight: '800',
-    color: BRAND_RED,
-    marginBottom: 6,
-  },
-  mismatchModalBody: {
-    fontSize: 13,
     color: '#475569',
-    textAlign: 'center',
-    lineHeight: 20,
-    marginBottom: 18,
   },
-  mismatchModalBtn: {
-    backgroundColor: '#0F172A',
-    paddingHorizontal: 22,
-    paddingVertical: 11,
-    borderRadius: 10,
-  },
-  mismatchModalBtnText: {
-    fontSize: 13,
+  emiDateText: {
+    fontSize: 10,
     fontWeight: '700',
+    color: '#64748B',
+    textTransform: 'uppercase',
+  },
+  emiAmountText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: BRAND_BLUE,
+    marginTop: 1,
+  },
+  extraPayText: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#D97706',
+    marginTop: 2,
+  },
+  payBtn: {
+    backgroundColor: BRAND_BLUE,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 7,
+  },
+  payBtnMuted: {
+    backgroundColor: '#E2E8F0',
+  },
+  payBtnText: {
     color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  paidStatusPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
+  paidPillBg: {
+    backgroundColor: '#D1FAE5',
+  },
+  creditPillBg: {
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+  },
+  paidStatusPillText: {
+    fontSize: 10,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+  },
+  viewReceiptRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 5,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#FED7AA',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 6,
+    marginTop: 2,
+  },
+  viewReceiptText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: BRAND_ORANGE,
+  },
+  awaitingReceiptRow: {
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(16,185,129,0.2)',
+    paddingTop: 5,
+  },
+  awaitingReceiptText: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#B45309',
+  },
+  cardFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+  },
+  badgesWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  badgePair: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  badgePrefix: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#94A3B8',
+  },
+  badgeChip: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 5,
+  },
+  badgeApprovedGreen: {
+    backgroundColor: '#DCFCE7',
+  },
+  badgeApprovedGreenText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: BRAND_GREEN,
+  },
+  badgeApprovedBlue: {
+    backgroundColor: '#DBEAFE',
+  },
+  badgeApprovedBlueText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#1D4ED8',
+  },
+  badgeRejected: {
+    backgroundColor: '#FEE2E2',
+  },
+  badgeRejectedText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#B91C1C',
+  },
+  badgePending: {
+    backgroundColor: '#FEF3C7',
+  },
+  badgePendingText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#B45309',
+  },
+  footerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  approveBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#10B981',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 7,
+  },
+  approveBtnText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  discussBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#DBEAFE',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 7,
+  },
+  discussBtnText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: BRAND_BLUE,
+  },
+  capturesSection: {
+    marginTop: 4,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+    gap: 8,
+  },
+  capturesTitle: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#64748B',
+    letterSpacing: 0.6,
+  },
+  captureRow: {
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#D1FAE5',
+    borderRadius: 10,
+    padding: 10,
+    gap: 8,
+  },
+  captureLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  captureInstCircle: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#D1FAE5',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  captureInstText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#059669',
+  },
+  captureDateText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  captureRefText: {
+    fontSize: 10,
+    color: '#64748B',
+    marginTop: 1,
+  },
+  captureBadgesRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+  },
+  captureReceiptBtn: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#FED7AA',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 5,
+  },
+  captureReceiptBtnText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: BRAND_ORANGE,
+  },
+  captureAmtText: {
+    fontSize: 12,
+    fontWeight: '900',
+    color: '#047857',
+  },
+  capBadgeGreen: {
+    backgroundColor: '#D1FAE5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  capBadgeGreenText: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#047857',
+  },
+  capBadgeAmber: {
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  capBadgeAmberText: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#B45309',
+  },
+  capBadgeSlate: {
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  capBadgeSlateText: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#475569',
   },
   chatSheet: {
     height: '78%',
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#FFFFFF',
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     overflow: 'hidden',
   },
+  chatIconCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#DBEAFE',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   chatScroll: {
     flex: 1,
+    backgroundColor: '#F8FAFC',
+  },
+  chatBubbleWrap: {
+    width: '100%',
   },
   chatBubble: {
     maxWidth: '82%',
-    padding: 11,
+    paddingHorizontal: 13,
+    paddingVertical: 9,
     borderRadius: 14,
   },
   chatBubbleMine: {
-    alignSelf: 'flex-end',
-    backgroundColor: BRAND_ORANGE,
-    borderBottomRightRadius: 4,
+    backgroundColor: BRAND_BLUE,
+    borderTopRightRadius: 3,
   },
   chatBubbleOther: {
-    alignSelf: 'flex-start',
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E2E8F0',
-    borderBottomLeftRadius: 4,
-  },
-  chatSender: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#64748B',
-    marginBottom: 2,
+    borderTopLeftRadius: 3,
   },
   chatMsgText: {
     fontSize: 13,
-    color: '#0F172A',
-    lineHeight: 18,
+    color: '#1E293B',
+    lineHeight: 19,
   },
   chatTime: {
     fontSize: 9,
+    fontWeight: '600',
     color: '#94A3B8',
-    marginTop: 4,
-    alignSelf: 'flex-end',
+    marginTop: 3,
+    paddingHorizontal: 4,
   },
   chatInputBar: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    padding: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     backgroundColor: '#FFFFFF',
     borderTopWidth: 1,
     borderTopColor: '#E2E8F0',
   },
   chatInput: {
     flex: 1,
-    height: 42,
     backgroundColor: '#F1F5F9',
-    borderRadius: 21,
+    borderRadius: 20,
     paddingHorizontal: 14,
+    paddingVertical: 9,
     fontSize: 13,
     color: '#0F172A',
   },
   chatSendBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     backgroundColor: BRAND_BLUE,
     alignItems: 'center',
     justifyContent: 'center',

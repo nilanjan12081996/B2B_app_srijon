@@ -810,20 +810,22 @@ export const savePaymentNegotiation = createAsyncThunk(
 export const updateNegotiationStatus = createAsyncThunk(
   'tour/updateNegotiationStatus',
   async (
-    {
-      id,
-      type = 'user',
-      status,
-      cause,
-    }: { id: number | string; type?: string; status: number; cause?: string },
+    arg:
+      | { id: number | string; payload: { type: string; status: number; cause?: string } }
+      | { id: number | string; type?: string; status: number; cause?: string },
     { rejectWithValue }
   ) => {
     try {
-      const response = await api.post(`customer-api/leads/update-negotiation-status/${id}`, {
-        type,
-        status,
-        cause,
-      });
+      const id = arg.id;
+      const body =
+        'payload' in arg && arg.payload
+          ? arg.payload
+          : {
+              type: arg.type || 'user',
+              status: arg.status,
+              ...(arg.cause !== undefined ? { cause: arg.cause } : {}),
+            };
+      const response = await api.post(`customer-api/leads/update-negotiation-status/${id}`, body);
       if (response.data?.status || response.data?.success) {
         return response.data.data;
       }
@@ -869,7 +871,7 @@ export const sendNegotiationChat = createAsyncThunk(
   async (
     payload: {
       crmLeadPaymentNegotiationsId: number | string;
-      chatJson: { sender: string; senderName?: string; message: string };
+      chatJson: { chat?: string; comment?: string; sender?: string; senderName?: string; message?: string };
       status?: number;
     },
     { rejectWithValue }
@@ -880,6 +882,106 @@ export const sendNegotiationChat = createAsyncThunk(
         return response.data.data;
       }
       return rejectWithValue(response.data?.message || 'Failed to send message');
+    } catch (error: any) {
+      return rejectWithValue(error.response?.data?.message || error.message);
+    }
+  }
+);
+
+export const fetchPaymentCaptures = createAsyncThunk(
+  'tour/fetchPaymentCaptures',
+  async (negotiationId: number | string, { rejectWithValue }) => {
+    try {
+      const response = await api.get(`customer-api/leads/list-payment-capture/${negotiationId}`);
+      if (response.data?.success || response.data?.status) {
+        return response.data.data || [];
+      }
+      return rejectWithValue(response.data?.message || 'Failed to fetch captures');
+    } catch (error: any) {
+      return rejectWithValue(error.response?.data?.message || error.message);
+    }
+  }
+);
+
+export const createPaymentQr = createAsyncThunk(
+  'tour/createPaymentQr',
+  async (
+    payload: { nogatiationId: number | string; instalment_id: number | string },
+    { rejectWithValue }
+  ) => {
+    try {
+      const response = await api.post('customer-api/leads/create-payment-qr', payload);
+      if (response.data?.success || response.data?.status) {
+        return response.data.data;
+      }
+      return rejectWithValue(response.data?.message || 'Failed to create Razorpay QR code');
+    } catch (error: any) {
+      return rejectWithValue(error.response?.data?.message || error.message);
+    }
+  }
+);
+
+export const checkPaymentQrStatus = createAsyncThunk(
+  'tour/checkPaymentQrStatus',
+  async (qrId: string, { rejectWithValue }) => {
+    try {
+      const response = await api.get(`customer-api/leads/check-payment-qr/${qrId}`);
+      if (response.data?.success || response.data?.status) {
+        return response.data;
+      }
+      return rejectWithValue(response.data?.message || 'Failed to check QR payment status');
+    } catch (error: any) {
+      return rejectWithValue(error.response?.data?.message || error.message);
+    }
+  }
+);
+
+export const closePaymentQr = createAsyncThunk(
+  'tour/closePaymentQr',
+  async (qrId: string, { rejectWithValue }) => {
+    try {
+      const response = await api.post(`customer-api/leads/close-payment-qr/${qrId}`);
+      if (response.data?.success || response.data?.status) {
+        return response.data;
+      }
+      return rejectWithValue(response.data?.message || 'Failed to close QR code');
+    } catch (error: any) {
+      return rejectWithValue(error.response?.data?.message || error.message);
+    }
+  }
+);
+
+export const fetchB2BWalletPaymentSources = createAsyncThunk(
+  'tour/fetchB2BWalletPaymentSources',
+  async (_, { rejectWithValue }) => {
+    try {
+      const response = await api.get('customer-api/leads/wallet-payment-sources');
+      if (response.data?.success || response.data?.status) {
+        return response.data.data;
+      }
+      return rejectWithValue(response.data?.message || 'Failed to fetch wallet payment sources');
+    } catch (error: any) {
+      return rejectWithValue(error.response?.data?.message || error.message);
+    }
+  }
+);
+
+export const payInstallmentFromWallet = createAsyncThunk(
+  'tour/payInstallmentFromWallet',
+  async (
+    payload: {
+      nogatiationId: number | string;
+      instalment_id: number | string;
+      wallet_credit_id: number;
+    },
+    { rejectWithValue }
+  ) => {
+    try {
+      const response = await api.post('customer-api/leads/pay-from-wallet', payload);
+      if (response.data?.success || response.data?.status) {
+        return response.data.data;
+      }
+      return rejectWithValue(response.data?.message || 'Failed to pay from wallet');
     } catch (error: any) {
       return rejectWithValue(error.response?.data?.message || error.message);
     }

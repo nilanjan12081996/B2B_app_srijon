@@ -35,6 +35,11 @@ const formatCurrency = (val: any) => {
   })}`;
 };
 
+const getUnusedAmount = (tx: any) =>
+  tx?.remainingBalance !== undefined && tx?.remainingBalance !== null
+    ? parseFloat(tx.remainingBalance) || 0
+    : parseFloat(tx?.unappliedAmount) || 0;
+
 export const CustomerPaymentsView: React.FC<CustomerPaymentsViewProps> = ({
   onBack,
 }) => {
@@ -46,6 +51,7 @@ export const CustomerPaymentsView: React.FC<CustomerPaymentsViewProps> = ({
   const [selectedStatus, setSelectedStatus] = useState('All');
   const [filterModalOpen, setFilterModalOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [selectedPaymentForDebits, setSelectedPaymentForDebits] = useState<any | null>(null);
 
   useEffect(() => {
     dispatch(getCustomerTransactionsList() as any);
@@ -64,7 +70,7 @@ export const CustomerPaymentsView: React.FC<CustomerPaymentsViewProps> = ({
 
   const filteredPayments = allPayments.filter((tx: any) => {
     if (selectedStatus === 'All') return true;
-    const status = parseFloat(tx.unappliedAmount) > 0 ? 'Open' : 'Paid';
+    const status = getUnusedAmount(tx) > 0 ? 'Open' : 'Paid';
     return status.toLowerCase() === selectedStatus.toLowerCase();
   });
 
@@ -156,13 +162,13 @@ export const CustomerPaymentsView: React.FC<CustomerPaymentsViewProps> = ({
             const formattedDate = tx.transactionDate
               ? new Date(tx.transactionDate).toLocaleDateString('en-GB')
               : 'NA';
-            const status =
-              parseFloat(tx.unappliedAmount) > 0 ? 'Open' : 'Paid';
+            const unusedAmt = getUnusedAmount(tx);
+            const status = unusedAmt > 0 ? 'Open' : 'Paid';
             const isPaid = status === 'Paid';
 
             return (
               <View key={tx.id || idx} style={styles.paymentCard}>
-                {/* Card Header with Icon & Status Badge */}
+                {/* Card Header with Icon & Clickable Status Badge (opens Debit Details) */}
                 <View style={styles.cardTopBar}>
                   <View style={styles.cardHeaderLeft}>
                     <View style={styles.infoIconWrapper}>
@@ -172,7 +178,9 @@ export const CustomerPaymentsView: React.FC<CustomerPaymentsViewProps> = ({
                       PAYMENT #{tx.paymentNumber || idx + 1}
                     </Text>
                   </View>
-                  <View
+                  <TouchableOpacity
+                    activeOpacity={0.75}
+                    onPress={() => setSelectedPaymentForDebits(tx)}
                     style={[
                       styles.statusBadge,
                       isPaid ? styles.badgePaid : styles.badgeOpen,
@@ -186,7 +194,7 @@ export const CustomerPaymentsView: React.FC<CustomerPaymentsViewProps> = ({
                     >
                       {status}
                     </Text>
-                  </View>
+                  </TouchableOpacity>
                 </View>
 
                 <View style={styles.divider} />
@@ -226,7 +234,7 @@ export const CustomerPaymentsView: React.FC<CustomerPaymentsViewProps> = ({
                 <View style={[styles.row, { borderBottomWidth: 0 }]}>
                   <Text style={styles.rowLabel}>Unused Amount</Text>
                   <Text style={[styles.rowValue, styles.amountHighlight]}>
-                    {formatCurrency(tx.unappliedAmount)}
+                    {formatCurrency(unusedAmt)}
                   </Text>
                 </View>
               </View>
@@ -293,6 +301,218 @@ export const CustomerPaymentsView: React.FC<CustomerPaymentsViewProps> = ({
             ))}
           </View>
         </TouchableOpacity>
+      </Modal>
+
+      {/* Customer Payment Debit Breakdown Modal (matching CRM UserAccount.tsx) */}
+      <Modal
+        visible={Boolean(selectedPaymentForDebits)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSelectedPaymentForDebits(null)}
+      >
+        <View style={styles.debitOverlay}>
+          {selectedPaymentForDebits ? (() => {
+            const tx = selectedPaymentForDebits;
+            const totalAmt = parseFloat(tx.transactionAmount || 0) || 0;
+            const walletSpent = parseFloat(tx.walletSpentAmount ?? 0) || 0;
+            const directApplied = parseFloat(tx.directAppliedSpent ?? 0) || 0;
+            const totalDebited =
+              parseFloat(tx.spentAmount ?? walletSpent + directApplied) || 0;
+            const unusedBal =
+              tx.remainingBalance !== undefined && tx.remainingBalance !== null
+                ? parseFloat(tx.remainingBalance) || 0
+                : Math.max(0, totalAmt - totalDebited);
+            const debits = Array.isArray(tx.walletDebits) ? tx.walletDebits : [];
+            const recordCount = debits.length + (directApplied > 0 ? 1 : 0);
+
+            return (
+              <View style={styles.debitSheet}>
+                {/* Orange Gradient-style Header */}
+                <View style={styles.debitHeader}>
+                  <View style={{ flex: 1, paddingRight: 10 }}>
+                    <Text style={styles.debitTitle}>
+                      Transaction Debit Details —{' '}
+                      {tx.paymentNumber || tx.invoiceNo || `TX-${tx.id}`}
+                    </Text>
+                    <Text style={styles.debitSub}>
+                      Ref: {tx.invoiceNo || 'NA'} | Date:{' '}
+                      {tx.transactionDate
+                        ? new Date(tx.transactionDate).toLocaleDateString('en-GB')
+                        : 'NA'}{' '}
+                      | Mode: {tx.paidViaName || 'NA'}
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    onPress={() => setSelectedPaymentForDebits(null)}
+                    style={styles.debitCloseIcon}
+                  >
+                    <Ionicons name="close" size={20} color="#FFFFFF" />
+                  </TouchableOpacity>
+                </View>
+
+                <ScrollView
+                  contentContainerStyle={styles.debitBody}
+                  showsVerticalScrollIndicator={false}
+                >
+                  {/* 3 Summary Cards */}
+                  <View style={styles.summaryRow}>
+                    <View style={[styles.summaryBox, styles.summaryBoxSlate]}>
+                      <Text style={[styles.summaryLabel, { color: '#64748B' }]}>
+                        TOTAL AMOUNT
+                      </Text>
+                      <Text style={[styles.summaryValue, { color: '#1E293B' }]}>
+                        {formatCurrency(totalAmt)}
+                      </Text>
+                    </View>
+
+                    <View style={[styles.summaryBox, styles.summaryBoxRose]}>
+                      <Text style={[styles.summaryLabel, { color: '#E11D48' }]}>
+                        TOTAL DEBITED
+                      </Text>
+                      <Text style={[styles.summaryValue, { color: '#BE123C' }]}>
+                        {formatCurrency(totalDebited)}
+                      </Text>
+                    </View>
+
+                    <View style={[styles.summaryBox, styles.summaryBoxGreen]}>
+                      <Text style={[styles.summaryLabel, { color: '#059669' }]}>
+                        REMAINING UNUSED
+                      </Text>
+                      <Text style={[styles.summaryValue, { color: '#047857' }]}>
+                        {formatCurrency(unusedBal)}
+                      </Text>
+                    </View>
+                  </View>
+
+                  {/* Debits List Box */}
+                  <View style={styles.debitListCard}>
+                    <View style={styles.debitListHeader}>
+                      <Text style={styles.debitListTitle}>
+                        DEBITS FROM THIS TRANSACTION
+                      </Text>
+                      <Text style={styles.debitListCount}>
+                        {recordCount} record(s)
+                      </Text>
+                    </View>
+
+                    {debits.length === 0 && directApplied <= 0 ? (
+                      <View style={styles.debitEmpty}>
+                        <Text style={styles.debitEmptyText}>
+                          No amount has been debited from this transaction yet.
+                        </Text>
+                      </View>
+                    ) : (
+                      <View style={styles.debitItemsWrap}>
+                        {debits.map((d: any, i: number) => (
+                          <View
+                            key={d.id || i}
+                            style={[
+                              styles.debitItemRow,
+                              i > 0 && styles.debitItemBorder,
+                            ]}
+                          >
+                            <View style={styles.debitItemTop}>
+                              <View style={{ flex: 1 }}>
+                                <Text style={styles.debitRefTitle}>
+                                  WALLET-{d.id}
+                                </Text>
+                                {d.transactionId ? (
+                                  <Text style={styles.debitTxnId}>
+                                    {d.transactionId}
+                                  </Text>
+                                ) : null}
+                              </View>
+                              <Text style={styles.debitAmtText}>
+                                - {formatCurrency(d.amount)}
+                              </Text>
+                            </View>
+
+                            <View style={styles.debitMetaRow}>
+                              <Text style={styles.debitBookingText}>
+                                {d.leadId || d.installmentId !== null
+                                  ? `${d.leadId ? `Lead #${d.leadId}` : ''}${
+                                      d.leadId && d.installmentId !== null ? ' | ' : ''
+                                    }${
+                                      d.installmentId !== null
+                                        ? `Installment #${d.installmentId}`
+                                        : ''
+                                    }`
+                                  : 'Booking / Wallet Debit'}
+                              </Text>
+                              <Text style={styles.debitModeText}>
+                                {d.pMode || 'Wallet'}
+                              </Text>
+                            </View>
+
+                            <Text style={styles.debitDateText}>
+                              {d.createdAt
+                                ? new Date(d.createdAt).toLocaleString('en-GB', {
+                                    day: '2-digit',
+                                    month: '2-digit',
+                                    year: 'numeric',
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })
+                                : '-'}
+                            </Text>
+                          </View>
+                        ))}
+
+                        {directApplied > 0 ? (
+                          <View
+                            style={[
+                              styles.debitItemRow,
+                              debits.length > 0 && styles.debitItemBorder,
+                            ]}
+                          >
+                            <View style={styles.debitItemTop}>
+                              <View style={{ flex: 1 }}>
+                                <Text style={styles.debitRefTitle}>
+                                  {tx.invoiceNo || tx.paymentNumber || '-'}
+                                </Text>
+                              </View>
+                              <Text style={styles.debitAmtText}>
+                                - {formatCurrency(directApplied)}
+                              </Text>
+                            </View>
+
+                            <View style={styles.debitMetaRow}>
+                              <Text style={styles.debitBookingText}>
+                                {tx.description ||
+                                  tx.notes ||
+                                  'Direct Booking / Invoice Applied'}
+                              </Text>
+                              <Text style={styles.debitModeText}>
+                                {tx.paidViaName || 'Online'}
+                              </Text>
+                            </View>
+
+                            <Text style={styles.debitDateText}>
+                              {tx.transactionDate
+                                ? new Date(tx.transactionDate).toLocaleDateString(
+                                    'en-GB'
+                                  )
+                                : '-'}
+                            </Text>
+                          </View>
+                        ) : null}
+                      </View>
+                    )}
+                  </View>
+                </ScrollView>
+
+                <View style={styles.debitFooter}>
+                  <TouchableOpacity
+                    onPress={() => setSelectedPaymentForDebits(null)}
+                    style={styles.debitCloseBtn}
+                  >
+                    <Text style={styles.debitCloseBtnText}>Close</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            );
+          })() : null}
+        </View>
       </Modal>
     </View>
   );
@@ -596,6 +816,188 @@ const styles = StyleSheet.create({
   filterOptionTextActive: {
     color: '#EA580C',
     fontWeight: '700',
+  },
+  debitOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    justifyContent: 'center',
+    padding: 16,
+  },
+  debitSheet: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    maxHeight: '86%',
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: '#FFEDD5',
+  },
+  debitHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#EA580C',
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+  },
+  debitTitle: {
+    fontSize: 14.5,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  debitSub: {
+    fontSize: 11,
+    color: '#FFEDD5',
+    marginTop: 3,
+  },
+  debitCloseIcon: {
+    padding: 6,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+  },
+  debitBody: {
+    padding: 14,
+    gap: 14,
+  },
+  summaryRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  summaryBox: {
+    flex: 1,
+    borderRadius: 10,
+    padding: 10,
+    borderWidth: 1,
+  },
+  summaryBoxSlate: {
+    backgroundColor: '#F8FAFC',
+    borderColor: '#E2E8F0',
+  },
+  summaryBoxRose: {
+    backgroundColor: '#FFF1F2',
+    borderColor: '#FECDD3',
+  },
+  summaryBoxGreen: {
+    backgroundColor: '#ECFDF5',
+    borderColor: '#A7F3D0',
+  },
+  summaryLabel: {
+    fontSize: 9,
+    fontWeight: '800',
+  },
+  summaryValue: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    marginTop: 4,
+  },
+  debitListCard: {
+    borderWidth: 1,
+    borderColor: '#FFEDD5',
+    borderRadius: 12,
+    overflow: 'hidden',
+  },
+  debitListHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#FFF7ED',
+    borderBottomWidth: 1,
+    borderBottomColor: '#FFEDD5',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  debitListTitle: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#334155',
+  },
+  debitListCount: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#64748B',
+  },
+  debitEmpty: {
+    paddingVertical: 28,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+  },
+  debitEmptyText: {
+    fontSize: 12.5,
+    color: '#64748B',
+    textAlign: 'center',
+  },
+  debitItemsWrap: {
+    backgroundColor: '#FFFFFF',
+  },
+  debitItemRow: {
+    padding: 12,
+    gap: 4,
+  },
+  debitItemBorder: {
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+  },
+  debitItemTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  debitRefTitle: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: '#1E293B',
+  },
+  debitTxnId: {
+    fontSize: 10,
+    color: '#94A3B8',
+    fontFamily: 'monospace',
+    marginTop: 1,
+  },
+  debitAmtText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#E11D48',
+  },
+  debitMetaRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 2,
+  },
+  debitBookingText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#334155',
+    flex: 1,
+  },
+  debitModeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#64748B',
+  },
+  debitDateText: {
+    fontSize: 10.5,
+    color: '#64748B',
+    marginTop: 2,
+  },
+  debitFooter: {
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    backgroundColor: '#F8FAFC',
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    alignItems: 'flex-end',
+  },
+  debitCloseBtn: {
+    backgroundColor: '#E2E8F0',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 8,
+  },
+  debitCloseBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#1E293B',
   },
 });
 
