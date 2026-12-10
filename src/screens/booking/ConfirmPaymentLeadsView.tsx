@@ -8,15 +8,16 @@ import {
   TouchableOpacity,
   ScrollView,
   ActivityIndicator,
-  Share,
 } from 'react-native';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import Feather from 'react-native-vector-icons/Feather';
+import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useDispatch, useSelector } from 'react-redux';
 import { RootState } from '../../store';
 import { fetchB2BPotentials, fetchMyLeads, fetchLeadCounts } from '../../slice/tourSlice';
 import { AllLeadsView } from './AllLeadsView';
 import { PaymentNegotiationModal } from './PaymentNegotiationModal';
+import { PotentialPdfModal } from './PotentialPdfModal';
 
 const BRAND_BLUE = '#2563EB';
 const BRAND_ORANGE = '#EA580C';
@@ -90,6 +91,8 @@ export const ConfirmPaymentLeadsView: React.FC<ConfirmPaymentLeadsViewProps> = (
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [selectedLead, setSelectedLead] = useState<any | null>(null);
   const [selectedPotentialForPayment, setSelectedPotentialForPayment] = useState<any | null>(null);
+  const [pdfPreviewId, setPdfPreviewId] = useState<number | string | null>(null);
+  const [reopenHistoryOnPdfClose, setReopenHistoryOnPdfClose] = useState(false);
 
   const handleOpenPotentialsModal = useCallback(
     (lead: any) => {
@@ -105,38 +108,6 @@ export const ConfirmPaymentLeadsView: React.FC<ConfirmPaymentLeadsViewProps> = (
     setIsPotentialsModalOpen(false);
     setIsPaymentModalOpen(true);
   }, []);
-
-  const handleSharePotential = async (p: any) => {
-    const parsedPax = safeParse(p.pPax, {});
-    const paxCount =
-      (Number(parsedPax.adultCount) || 0) +
-      (Number(parsedPax.kidCount) || 0) +
-      (Number(parsedPax.infantCount) || 0);
-
-    const summary = [
-      `Quotation / Potential: ${p.pId || '-'}`,
-      `Customer: ${selectedLead?.customerName || 'Customer'}`,
-      `Service: ${p.serviceName || '-'}`,
-      `Subject: ${p.pTitle || p.pSubject || '-'}`,
-      `Travellers: ${paxCount}`,
-      `Travel Dates: ${formatDateShort(p.pTStartDate)} to ${formatDateShort(p.pTEndDate)}`,
-      `Price: ₹${formatINR(p.pPrice)} (Qty: ${p.pQty || 1})`,
-      `CGST (${p.pCGSTPer || 0}%): ₹${formatINR(p.pCGSTAmt)}`,
-      `SGST (${p.pSGSTPer || 0}%): ₹${formatINR(p.pSGSTAmt)}`,
-      `Total Tax (${p.pTaxPer || 0}%): ₹${formatINR(p.pTaxAmt)}`,
-      `Discount: ₹${formatINR(p.pDiscount)}`,
-      `Est. Amount: ₹${formatINR(p.pEstAmt)}`,
-    ].join('\n');
-
-    try {
-      await Share.share({
-        title: `Quotation ${p.pId || ''}`,
-        message: summary,
-      });
-    } catch {
-      // ignore cancel
-    }
-  };
 
   return (
     <View style={{ flex: 1 }}>
@@ -336,10 +307,16 @@ export const ConfirmPaymentLeadsView: React.FC<ConfirmPaymentLeadsViewProps> = (
                         <TouchableOpacity
                           activeOpacity={0.8}
                           style={styles.downloadBtn}
-                          onPress={() => handleSharePotential(p)}
+                          onPress={() => {
+                            if (p?.id) {
+                              setReopenHistoryOnPdfClose(true);
+                              setIsPotentialsModalOpen(false);
+                              setPdfPreviewId(p.id);
+                            }
+                          }}
                         >
-                          <Feather name="download" size={15} color="#334155" />
-                          <Text style={styles.downloadBtnText}>Share</Text>
+                          <MaterialCommunityIcons name="file-pdf-box" size={20} color="#2563EB" />
+                          <Text style={styles.downloadBtnText}>PDF</Text>
                         </TouchableOpacity>
                       </View>
                     </View>
@@ -363,6 +340,19 @@ export const ConfirmPaymentLeadsView: React.FC<ConfirmPaymentLeadsViewProps> = (
           }
           dispatch(fetchMyLeads() as any);
           dispatch(fetchLeadCounts() as any);
+        }}
+      />
+
+      {/* POTENTIAL PDF PREVIEW MODAL (/cusotmer-proposal-view/:id?type=potential parity) */}
+      <PotentialPdfModal
+        potentialId={pdfPreviewId}
+        navigation={navigation}
+        onClose={() => {
+          setPdfPreviewId(null);
+          if (reopenHistoryOnPdfClose) {
+            setReopenHistoryOnPdfClose(false);
+            setIsPotentialsModalOpen(true);
+          }
         }}
       />
     </View>
@@ -604,10 +594,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    backgroundColor: '#F1F5F9',
+    gap: 5,
+    backgroundColor: '#EFF6FF',
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: '#BFDBFE',
     paddingHorizontal: 14,
     paddingVertical: 11,
     borderRadius: 10,
@@ -615,6 +605,6 @@ const styles = StyleSheet.create({
   downloadBtnText: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#334155',
+    color: '#2563EB',
   },
 });

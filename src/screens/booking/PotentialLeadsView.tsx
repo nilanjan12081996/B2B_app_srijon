@@ -7,7 +7,6 @@ import {
   Modal,
   Platform,
   ScrollView,
-  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -16,6 +15,7 @@ import {
 } from 'react-native';
 import Feather from 'react-native-vector-icons/Feather';
 import Ionicons from 'react-native-vector-icons/Ionicons';
+import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useDispatch, useSelector } from 'react-redux';
 import {
   fetchB2BPotentials,
@@ -24,6 +24,7 @@ import {
   updatePotentialStatus,
 } from '../../slice/tourSlice';
 import { RootState } from '../../store';
+import { PotentialPdfModal } from './PotentialPdfModal';
 import { fmtDate, formatAmount } from '../tour/components/helpers';
 import { C, shadow } from '../tour/components/theme';
 import { AllLeadsView } from './AllLeadsView';
@@ -76,6 +77,8 @@ export const PotentialLeadsView: React.FC<PotentialLeadsViewProps> = ({
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedLead, setSelectedLead] = useState<any | null>(null);
+  const [pdfPreviewId, setPdfPreviewId] = useState<number | string | null>(null);
+  const [reopenHistoryOnPdfClose, setReopenHistoryOnPdfClose] = useState(false);
 
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
   const [actionData, setActionData] = useState<{
@@ -132,34 +135,6 @@ export const PotentialLeadsView: React.FC<PotentialLeadsViewProps> = ({
           err?.message || (typeof err === 'string' ? err : 'Failed to update status')
         );
       });
-  };
-
-  // Share/Download quotation summary
-  const handleShareQuotation = async (p: any, paxCount: number) => {
-    try {
-      const msg = [
-        `Potential Quotation`,
-        `Item Code: ${p.pId || '-'}`,
-        `Customer: ${selectedLead?.customerName || 'Customer'}`,
-        `Service: ${p.serviceName || '-'}`,
-        `Subject: ${p.pTitle || p.pSubject || '-'}`,
-        `Travel Dates: ${formatDateSafe(p.pTStartDate)} to ${formatDateSafe(p.pTEndDate)}`,
-        `Travellers: ${paxCount} | Qty: ${p.pQty || '-'}`,
-        `Price: ₹${formatMoney(p.pPrice)}`,
-        `CGST (${p.pCGSTPer || 0}%): ₹${formatMoney(p.pCGSTAmt)}`,
-        `SGST (${p.pSGSTPer || 0}%): ₹${formatMoney(p.pSGSTAmt)}`,
-        `Total Tax (${p.pTaxPer || 0}%): ₹${formatMoney(p.pTaxAmt)}`,
-        `Discount: ₹${formatMoney(p.pDiscount)}`,
-        `Est. Amount: ₹${formatMoney(p.pEstAmt)}`,
-      ].join('\n');
-
-      await Share.share({
-        title: `Quotation ${p.pId || ''}`,
-        message: msg,
-      });
-    } catch (e) {
-      console.log('Share error:', e);
-    }
   };
 
   const potentialsList = Array.isArray(b2bPotentials) ? b2bPotentials : [];
@@ -407,7 +382,7 @@ export const PotentialLeadsView: React.FC<PotentialLeadsViewProps> = ({
                           </Text>
                         </TouchableOpacity>
 
-                        <TouchableOpacity
+                        {/* <TouchableOpacity
                           activeOpacity={0.8}
                           disabled={isUserRejected}
                           onPress={() => openConfirmModal(p.id, 2)}
@@ -429,14 +404,20 @@ export const PotentialLeadsView: React.FC<PotentialLeadsViewProps> = ({
                           >
                             {isUserRejected ? 'Rejected' : 'Reject'}
                           </Text>
-                        </TouchableOpacity>
+                        </TouchableOpacity> */}
 
                         <TouchableOpacity
                           activeOpacity={0.75}
-                          onPress={() => handleShareQuotation(p, paxCount)}
+                          onPress={() => {
+                            if (p?.id) {
+                              setReopenHistoryOnPdfClose(true);
+                              setIsModalOpen(false);
+                              setPdfPreviewId(p.id);
+                            }
+                          }}
                           style={styles.downloadBtn}
                         >
-                          <Feather name="download" size={16} color="#475569" />
+                          <MaterialCommunityIcons name="file-pdf-box" size={22} color="#2563EB" />
                         </TouchableOpacity>
                       </View>
                     </View>
@@ -522,6 +503,19 @@ export const PotentialLeadsView: React.FC<PotentialLeadsViewProps> = ({
           </View>
         </View>
       </Modal>
+
+      {/* POTENTIAL PDF PREVIEW MODAL (/cusotmer-proposal-view/:id?type=potential parity) */}
+      <PotentialPdfModal
+        potentialId={pdfPreviewId}
+        navigation={navigation}
+        onClose={() => {
+          setPdfPreviewId(null);
+          if (reopenHistoryOnPdfClose) {
+            setReopenHistoryOnPdfClose(false);
+            setIsModalOpen(true);
+          }
+        }}
+      />
     </View>
   );
 };
@@ -822,9 +816,9 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 10,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#EFF6FF',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#BFDBFE',
     alignItems: 'center',
     justifyContent: 'center',
   },

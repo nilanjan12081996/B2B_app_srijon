@@ -127,13 +127,23 @@ export const ProposalPreviewView: React.FC<ProposalPreviewViewProps> = ({
   const itiDetails = pdfData?.itiDetails || [];
   const masterIti = itiData && itiData.length > 0 ? itiData[0] : {};
 
+  // Normalize totalJSON shapes cleanly
+  const rawTotalJSON = proposal.totalJSON;
   let totalJSON: any = { itiPaxItems: [] };
   try {
-    if (proposal.totalJSON) {
-      totalJSON =
-        typeof proposal.totalJSON === 'string'
-          ? JSON.parse(proposal.totalJSON)
-          : proposal.totalJSON;
+    const parsedTotal =
+      typeof rawTotalJSON === 'string' ? JSON.parse(rawTotalJSON) : rawTotalJSON;
+    if (Array.isArray(parsedTotal)) {
+      totalJSON = { itiPaxItems: parsedTotal };
+    } else if (parsedTotal && typeof parsedTotal === 'object') {
+      totalJSON = {
+        ...parsedTotal,
+        itiPaxItems:
+          parsedTotal.itiPaxItems ||
+          parsedTotal.items?.itiPaxItems ||
+          parsedTotal.items ||
+          [],
+      };
     }
   } catch (e) {
     console.log('totalJSON parse error', e);
@@ -152,7 +162,15 @@ export const ProposalPreviewView: React.FC<ProposalPreviewViewProps> = ({
   }
 
   const userInfo = pdfData?.name || 'Singdha Srijon Tours';
-  const imgBase = FILE_PATH || 'http://10.0.2.2:3001/images/';
+  const imgBase = (FILE_PATH || 'http://10.0.2.2:3001/images/').replace(/\/?$/, '/');
+  const normalizedDocType = (docType || '').toLowerCase();
+  const isPotentialDoc = normalizedDocType === 'potential';
+  const isQuotationDoc = normalizedDocType === 'quotation';
+  const docLabel = isPotentialDoc
+    ? 'Potential'
+    : isQuotationDoc
+    ? 'Quotation'
+    : 'Proposal';
 
   let parsedBookingDetails: any = {};
   try {
@@ -182,6 +200,12 @@ export const ProposalPreviewView: React.FC<ProposalPreviewViewProps> = ({
     proposal.clientEmail ||
     proposal.pSendTo ||
     '--';
+
+  const cleanItemName = (rawName: string) =>
+    String(rawName || '')
+      .replace(/\s*[x*]\d+(\s*\([^)]*\))?/gi, '')
+      .replace(/\s*\([^)]*pax[^)]*\)/gi, '')
+      .trim();
 
   const hotelItems =
     totalJSON.itiPaxItems?.filter((item: any) => item.type === 'hotel') || [];
@@ -220,6 +244,76 @@ export const ProposalPreviewView: React.FC<ProposalPreviewViewProps> = ({
     proposal.createdAt?.split('T')[0] ||
     new Date().toISOString().slice(0, 10);
 
+  // Category resolution matching CRM ProtentialDetailsPreview / ProposalPreviewB2B
+  const rawServiceName = String(proposal?.serviceName || '').trim();
+  const isGenericService =
+    !rawServiceName ||
+    ['tour package', 'group tour package', 'package', 'tour', 'service', 'null', 'undefined'].includes(
+      rawServiceName.toLowerCase()
+    );
+
+  let parsedReqs: any = {};
+  try {
+    const rawReqs = leadData?.bookingRequirements || leadData?.requirements;
+    parsedReqs = typeof rawReqs === 'string' ? JSON.parse(rawReqs) : rawReqs || {};
+  } catch {}
+
+  const hasItineraryDays =
+    (Array.isArray(activeDayDetails) && activeDayDetails.length > 0) || Boolean(masterIti?.tourName);
+  const hasHotelReq = Boolean(parsedReqs?.hotel?.show);
+  const hasCarReq = Boolean(parsedReqs?.car?.show);
+  const hasActivityReq = Boolean(parsedReqs?.activity?.show);
+  const hasItineraryReq = Boolean(parsedReqs?.itinerary?.show);
+
+  let resolvedCategory: 'hotel' | 'transport' | 'activity' | 'package' = 'package';
+  if (hasItineraryDays || hasItineraryReq) {
+    resolvedCategory = 'package';
+  } else if ((hotelItems.length > 0 || hasHotelReq) && transportItems.length === 0 && !hasCarReq && activityItems.length === 0 && !hasActivityReq) {
+    resolvedCategory = 'hotel';
+  } else if ((transportItems.length > 0 || hasCarReq) && hotelItems.length === 0 && !hasHotelReq && activityItems.length === 0 && !hasActivityReq) {
+    resolvedCategory = 'transport';
+  } else if ((activityItems.length > 0 || hasActivityReq) && hotelItems.length === 0 && !hasHotelReq && transportItems.length === 0 && !hasCarReq) {
+    resolvedCategory = 'activity';
+  } else if (rawServiceName.toLowerCase().includes('hotel')) {
+    resolvedCategory = 'hotel';
+  } else if (
+    rawServiceName.toLowerCase().includes('transport') ||
+    rawServiceName.toLowerCase().includes('car') ||
+    rawServiceName.toLowerCase().includes('vehicle')
+  ) {
+    resolvedCategory = 'transport';
+  } else if (rawServiceName.toLowerCase().includes('activity')) {
+    resolvedCategory = 'activity';
+  }
+
+  let resolvedServiceName = masterIti.tourName || (!isGenericService ? rawServiceName : 'Tour Package');
+  let costDetailsHeading = 'Package Cost Details';
+  let chargesHeading = 'Package Charges';
+  let welcomeWord = 'tour';
+
+  if (resolvedCategory === 'hotel') {
+    resolvedServiceName = !isGenericService && rawServiceName.toLowerCase().includes('hotel') ? rawServiceName : 'Hotel Booking';
+    costDetailsHeading = 'Hotel Cost Details';
+    chargesHeading = 'Hotel Charges';
+    welcomeWord = 'stay';
+  } else if (resolvedCategory === 'transport') {
+    resolvedServiceName =
+      !isGenericService &&
+      (rawServiceName.toLowerCase().includes('transport') ||
+        rawServiceName.toLowerCase().includes('car') ||
+        rawServiceName.toLowerCase().includes('vehicle'))
+        ? rawServiceName
+        : 'Transport Booking';
+    costDetailsHeading = 'Transport Cost Details';
+    chargesHeading = 'Transport Charges';
+    welcomeWord = 'travel';
+  } else if (resolvedCategory === 'activity') {
+    resolvedServiceName = !isGenericService && rawServiceName.toLowerCase().includes('activity') ? rawServiceName : 'Activity Booking';
+    costDetailsHeading = 'Activity Cost Details';
+    chargesHeading = 'Activity Charges';
+    welcomeWord = 'activities';
+  }
+
   // Generate HTML matching ProposalPreviewB2B exactly
   const generateHtml = () => {
     return `
@@ -257,17 +351,33 @@ export const ProposalPreviewView: React.FC<ProposalPreviewViewProps> = ({
           }
           .banner-container {
             width: 100%;
-            height: 180px;
+            min-height: 110px;
             position: relative;
             margin-bottom: 10px;
             border-radius: 8px;
             overflow: hidden;
-            background-color: #fed7aa;
+            background-color: #ffffff;
+            display: flex;
+            align-items: center;
+            justify-content: flex-start;
+            padding: 10px 12px;
+            border: 1px solid #f1f5f9;
           }
           .banner-img {
+            position: absolute;
+            top: 0;
+            left: 0;
             width: 100%;
             height: 100%;
             object-fit: cover;
+            z-index: 1;
+          }
+          .banner-logo {
+            position: relative;
+            z-index: 2;
+            height: 76px;
+            width: auto;
+            object-fit: contain;
           }
           .banner-title {
             background-color: #ea580c;
@@ -396,19 +506,24 @@ export const ProposalPreviewView: React.FC<ProposalPreviewViewProps> = ({
         <div id="pdf-content-wrapper">
           <!-- Creator Info -->
           <div class="header-creator">
-            <b>Proposal created by ${userInfo}</b> &nbsp;|&nbsp;
+            <b>${docLabel} created by ${userInfo}</b> &nbsp;|&nbsp;
             <i class="fa fa-phone fa-xs"></i> 9434406094 &nbsp;|&nbsp;
             <i class="fa fa-envelope fa-xs"></i> support@srijontours.com
           </div>
 
-          <!-- Banner -->
-          <div class="banner-container">
-            <img class="banner-img" src="${imgBase}/${masterIti.thumbnail || 'default.jpg'}" onerror="this.style.display='none'" />
+          <!-- Banner / Logo -->
+          <div class="banner-container" style="${masterIti.thumbnail ? 'height: 180px;' : ''}">
+            ${
+              masterIti.thumbnail
+                ? `<img class="banner-img" src="${imgBase}${masterIti.thumbnail}" onerror="this.style.display='none'" />`
+                : ''
+            }
+            <img class="banner-logo" src="${imgBase}pdf/images/srijon-tour-and-travels-logo4_1.png" onerror="this.style.display='none'" />
           </div>
 
-          <!-- Tour Name -->
+          <!-- Tour / Service Name -->
           <h3 class="banner-title">
-            ${masterIti.tourName || proposal.serviceName || 'Custom Tour Proposal'}
+            ${resolvedServiceName}
           </h3>
 
           <!-- Client Info -->
@@ -419,9 +534,9 @@ export const ProposalPreviewView: React.FC<ProposalPreviewViewProps> = ({
               <p><b>Email:</b> ${guestEmail}</p>
             </div>
             <div class="info-box">
-              <p><b>Proposal ID:</b> ${proposal.pId || id}</p>
-              <p><b>Lead ID:</b> ${proposal.leadId || '--'}</p>
-              <p><b>Proposal Date:</b> ${proposalDate}</p>
+              <p><b>${docLabel} Id:</b> ${proposal.pId || id}</p>
+              <p><b>PNR:</b> --</p>
+              <p><b>Receipt No:</b> --</p>
             </div>
           </div>
 
@@ -432,16 +547,19 @@ export const ProposalPreviewView: React.FC<ProposalPreviewViewProps> = ({
             <div class="info-box">
               <p><b>Check Out:</b> ${proposal.pTEndDate || '--'}</p>
             </div>
+            <div class="info-box">
+              <p><b>${docLabel} Date:</b> ${proposalDate}</p>
+            </div>
           </div>
 
           <!-- Greeting -->
           <p style="font-size: 12px; margin: 10px 0; line-height: 1.5; color: #475569;">
             Respected Sir / Madam,<br/>
-            Thank you for choosing <b>Singdha Srijon Tours Private Limited</b>. We are pleased to provide your customized proposal details below:
+            Thank you for choosing <b>Singdha Srijon Tours Private Limited</b> for your ${welcomeWord}. We are pleased to inform you that your reservation ${docLabel.toLowerCase()} details are as follows:
           </p>
 
-          <!-- Package Cost Table -->
-          <div class="table-title">Package Cost Details</div>
+          <!-- Cost Table -->
+          <div class="table-title">${costDetailsHeading}</div>
           <table>
             <thead>
               <tr>
@@ -453,10 +571,10 @@ export const ProposalPreviewView: React.FC<ProposalPreviewViewProps> = ({
             </thead>
             <tbody>
               <tr>
-                <td><b>${masterIti.tourName || proposal.serviceName || 'Tour Package'}</b></td>
-                <td>${pax.adultCount || 0} Adult & ${pax.kidCount || 0} Child</td>
-                <td>1</td>
-                <td style="text-align: right; font-weight: 700;">₹${Number(proposal.pPrice || 0).toFixed(2)}</td>
+                <td><b>${resolvedServiceName}</b></td>
+                <td>${pax.adultCount || 0} adult & ${pax.kidCount || 0} Child & ${pax.infantCount || 0} Infants</td>
+                <td>${proposal.pQty || 1}</td>
+                <td style="text-align: right; font-weight: 700;">Rs. ${Number(proposal.pPrice || 0).toFixed(2)}</td>
               </tr>
             </tbody>
           </table>
@@ -465,24 +583,24 @@ export const ProposalPreviewView: React.FC<ProposalPreviewViewProps> = ({
           <div class="charge-box">
             <div style="font-weight: 700; font-size: 13px; margin-bottom: 8px; color: #0f172a;">Charges & Fees Details</div>
             <div class="charge-row">
-              <span>Package Charges</span>
-              <span>₹${Number(proposal.pPrice || 0).toFixed(2)}</span>
+              <span>${chargesHeading}</span>
+              <span>Rs. ${Number(proposal.pPrice || 0).toFixed(2)}</span>
             </div>
             <div class="charge-row">
-              <span>Discount</span>
-              <span style="color: #10b981;">- ₹${Number(proposal.pDiscount || 0).toFixed(2)}</span>
+              <span>Discounts</span>
+              <span style="color: #10b981;">-Rs. ${Number(proposal.pDiscount || 0).toFixed(2)}</span>
             </div>
             <div class="charge-row">
               <span>Charges After Discount</span>
-              <span>₹${(Number(proposal.pPrice || 0) - Number(proposal.pDiscount || 0)).toFixed(2)}</span>
+              <span>Rs. ${(Number(proposal.pPrice || 0) - Number(proposal.pDiscount || 0)).toFixed(2)}</span>
             </div>
             <div class="charge-row">
               <span>GST (${Number(proposal.pCGSTPer || 0) + Number(proposal.pSGSTPer || 0)}%)</span>
-              <span>₹${(Number(proposal.pCGSTAmt || 0) + Number(proposal.pSGSTAmt || 0)).toFixed(2)}</span>
+              <span>Rs. ${(Number(proposal.pCGSTAmt || 0) + Number(proposal.pSGSTAmt || 0)).toFixed(2)}</span>
             </div>
             <div class="charge-row charge-total">
               <span>Total Amount</span>
-              <span>₹${Number(proposal.pEstAmt || 0).toFixed(2)}</span>
+              <span>Rs. ${Number(proposal.pEstAmt || 0).toFixed(2)}</span>
             </div>
           </div>
 
@@ -501,16 +619,42 @@ export const ProposalPreviewView: React.FC<ProposalPreviewViewProps> = ({
               </thead>
               <tbody>
                 ${hotelItems
-                  .map(
-                    (h: any) => `
+                  .map((h: any) => {
+                    const hotelLabel =
+                      h.hotels && h.hotels.length > 0
+                        ? `${Array.from(
+                            new Set(h.hotels.map((x: any) => cleanItemName(x.hotelName || x.name)))
+                          ).join(', ')} or Similar`
+                        : h.savedRoomsMatrix && h.savedRoomsMatrix.length > 0
+                          ? `${Array.from(
+                              new Set(
+                                h.savedRoomsMatrix.map((r: any) =>
+                                  cleanItemName(r.hotelName || r.hName)
+                                )
+                              )
+                            ).join(', ')} or Similar`
+                          : `${cleanItemName(h.name) || '-'} or Similar`;
+
+                    const mealLabel =
+                      h.hotels && h.hotels.length > 0
+                        ? Array.from(new Set(h.hotels.map((x: any) => x.rentType)))
+                            .filter(Boolean)
+                            .join(', ') || '-'
+                        : h.savedRoomsMatrix && h.savedRoomsMatrix.length > 0
+                          ? Array.from(new Set(h.savedRoomsMatrix.map((r: any) => r.rentType)))
+                              .filter(Boolean)
+                              .join(', ') || '-'
+                          : h.particulars?.[3] || h.particulars?.[10] || '-';
+
+                    return `
                   <tr>
                     <td>${h.day || '-'}</td>
                     <td>${h.city || '-'}</td>
-                    <td>${h.name || '-'}</td>
-                    <td>${h.particulars?.[10] || '-'}</td>
+                    <td>${hotelLabel}</td>
+                    <td>${mealLabel}</td>
                   </tr>
-                `
-                  )
+                `;
+                  })
                   .join('')}
               </tbody>
             </table>
@@ -527,22 +671,60 @@ export const ProposalPreviewView: React.FC<ProposalPreviewViewProps> = ({
                 <tr>
                   <th>Day</th>
                   <th>City</th>
-                  <th>Type</th>
+                  <th>Transport Type</th>
                   <th>Seats</th>
                 </tr>
               </thead>
               <tbody>
                 ${transportItems
-                  .map(
-                    (t: any) => `
+                  .map((t: any) => {
+                    const transportLabel =
+                      t.transports && t.transports.length > 0
+                        ? `${Array.from(
+                            new Set(
+                              t.transports.map((x: any) =>
+                                cleanItemName(x.transport_name || x.name)
+                              )
+                            )
+                          ).join(' + ')} or Similar`
+                        : t.savedVehiclesFleet && t.savedVehiclesFleet.length > 0
+                          ? `${Array.from(
+                              new Set(
+                                t.savedVehiclesFleet.map((v: any) => cleanItemName(v.name))
+                              )
+                            ).join(' + ')} or Similar`
+                          : `${cleanItemName(t.name) || '-'} or Similar`;
+
+                    const seatsLabel =
+                      t.transports && t.transports.length > 0
+                        ? `${
+                            Array.from(
+                              new Set(t.transports.map((x: any) => x.number_seat || x.seats))
+                            )
+                              .filter(Boolean)
+                              .join(', ') || '-'
+                          } Seater`
+                        : t.savedVehiclesFleet && t.savedVehiclesFleet.length > 0
+                          ? `${
+                              Array.from(
+                                new Set(
+                                  t.savedVehiclesFleet.map((v: any) => v.noOfSeat || v.seats)
+                                )
+                              )
+                                .filter(Boolean)
+                                .join(', ') || '-'
+                            } Seater`
+                          : `${t.particulars?.[2] || '-'} Seater`;
+
+                    return `
                   <tr>
                     <td>${t.day || '-'}</td>
                     <td>${t.city || '-'}</td>
-                    <td>${t.name || '-'}</td>
-                    <td>${t.particulars?.[2] || '-'} Seater</td>
+                    <td>${transportLabel}</td>
+                    <td>${seatsLabel}</td>
                   </tr>
-                `
-                  )
+                `;
+                  })
                   .join('')}
               </tbody>
             </table>
@@ -828,10 +1010,15 @@ export const ProposalPreviewView: React.FC<ProposalPreviewViewProps> = ({
 
   const handlePrintOrDownload = async () => {
     const isItineraryMode = (docType || '').toLowerCase() === 'itinerary';
-    const htmlContent = isItineraryMode ? generateItineraryHtml() : generatePdfHtml();
+    if (loading || error || (isItineraryMode ? !itineraryPdfData : !pdfData)) {
+      Alert.alert('Please Wait', 'Document data is still loading.');
+      return;
+    }
+
+    const htmlContent = isItineraryMode ? generateItineraryHtml() : generateHtml();
     const jobName = isItineraryMode
       ? itineraryPdfData?.tourName || `Itinerary_${id}`
-      : `Proposal_${proposal.pId || id}`;
+      : `${docLabel}_${proposal.pId || id}`;
 
     if (
       NativeModules.RNPrintModule &&
@@ -873,9 +1060,10 @@ export const ProposalPreviewView: React.FC<ProposalPreviewViewProps> = ({
         {
           text: 'Open in Browser',
           onPress: () => {
-            const browserUrl = isItineraryMode
-              ? `https://crm.srijontours.com/cusotmer-proposal-view/${id}?type=itinerary`
-              : `https://crm.srijontours.com/cusotmer-proposal-view/${id}`;
+            const typeQuery = normalizedDocType
+              ? `?type=${encodeURIComponent(normalizedDocType)}`
+              : '';
+            const browserUrl = `https://crm.srijontours.com/cusotmer-proposal-view/${id}${typeQuery}`;
             Linking.openURL(browserUrl).catch(() => {
               Alert.alert('Notice', 'Could not open browser URL.');
             });
