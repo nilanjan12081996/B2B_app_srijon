@@ -168,3 +168,24 @@ export async function getB2BPotentialPdfData(potentialId: string | number) {
   );
   return res.data;
 }
+
+export async function customerApproveB2BConfirmItinerary(
+  actions: Array<{
+    type:
+      | 'hotel-level'
+      | 'room-level'
+      | 'transport-level'
+      | 'seat-level'
+      | 'activity-level';
+    rowId: number | string;
+    childId?: string | number | null;
+    action: 'approve' | 'reject';
+  }>,
+  cause?: string
+) {
+  const res = await api.post(
+    'customer-api/lead-details/customer-approve-itinerary',
+    { actions, cause }
+  );
+  return res.data;
+}

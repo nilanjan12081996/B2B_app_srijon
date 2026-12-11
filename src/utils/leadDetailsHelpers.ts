@@ -521,3 +521,539 @@ export const extractApprovedProposalData = (
     pax,
   };
 };
+
+/* ============================================================================
+ * CONFIRM REQUIREMENT DAY & CITY PRICE HELPERS (matching CRM EmptyDayAddActions)
+ * ============================================================================ */
+
+export const hasValidRowCity = (cityVal: any): boolean => {
+  const trimmed = String(cityVal ?? '').trim();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+  return (
+    trimmed !== '-' &&
+    lower !== 'n/a' &&
+    lower !== 'null' &&
+    lower !== 'undefined'
+  );
+};
+
+const parseDateString = (raw: any): Date | null => {
+  if (!raw) return null;
+  const base = String(raw).split('T')[0].trim();
+  if (!base) return null;
+
+  let year = 0;
+  let month = 0;
+  let day = 0;
+
+  if (base.includes('/')) {
+    const parts = base.split('/');
+    if (parts.length !== 3) return null;
+    if (parts[2].length === 4) {
+      day = Number(parts[0]);
+      month = Number(parts[1]);
+      year = Number(parts[2]);
+    } else {
+      year = Number(parts[0]);
+      month = Number(parts[1]);
+      day = Number(parts[2]);
+    }
+  } else if (base.includes('-')) {
+    const parts = base.split('-');
+    if (parts.length !== 3) return null;
+    if (parts[0].length === 4) {
+      year = Number(parts[0]);
+      month = Number(parts[1]);
+      day = Number(parts[2]);
+    } else {
+      day = Number(parts[0]);
+      month = Number(parts[1]);
+      year = Number(parts[2]);
+    }
+  } else {
+    return null;
+  }
+
+  if (!year || !month || !day) return null;
+  const d = new Date(year, month - 1, day);
+  return isNaN(d.getTime()) ? null : d;
+};
+
+const formatYMD = (d: Date): string => {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
+export interface ExtraConfirmDayEntry {
+  day: number;
+  date?: string;
+  city?: string;
+}
+
+export const resolveConfirmDayDate = (
+  day: number | string,
+  dayItems: any[] = [],
+  itinerary: any[] = [],
+  potentialDayPrices: Record<number, any> = {},
+  potentialDetails?: any,
+  extraDays: ExtraConfirmDayEntry[] = []
+): string => {
+  const dayNum = Number(day) || 1;
+
+  const directItemDate =
+    dayItems.find((i: any) => i?.parsed?.booking_date)?.parsed?.booking_date ||
+    dayItems.find((i: any) => i?.booking_date)?.booking_date ||
+    dayItems.find((i: any) => i?.parsed?.date)?.parsed?.date;
+
+  const parsedDirect = parseDateString(directItemDate);
+  if (parsedDirect) return formatYMD(parsedDirect);
+
+  const extraEntryDate = (extraDays || []).find(
+    (e) => Number(e?.day) === dayNum
+  )?.date;
+  const parsedExtra = parseDateString(extraEntryDate);
+  if (parsedExtra) return formatYMD(parsedExtra);
+
+  const parsedPotDate = parseDateString(potentialDayPrices[dayNum]?.date);
+  if (parsedPotDate) return formatYMD(parsedPotDate);
+
+  for (const item of itinerary || []) {
+    const refDate = parseDateString(
+      item?.parsed?.booking_date || item?.booking_date || item?.parsed?.date
+    );
+    const refDay = Number(item?.parsed?.day || item?.day);
+    if (refDate && refDay) {
+      const shifted = new Date(refDate);
+      shifted.setDate(shifted.getDate() + (dayNum - refDay));
+      return formatYMD(shifted);
+    }
+  }
+
+  const tripStartRaw =
+    potentialDetails?.pTStartDate ||
+    potentialDetails?.startDate ||
+    potentialDetails?.start_date ||
+    potentialDetails?.checkIn;
+  const tripStart = parseDateString(tripStartRaw);
+  if (tripStart) {
+    const shifted = new Date(tripStart);
+    shifted.setDate(shifted.getDate() + (dayNum - 1));
+    return formatYMD(shifted);
+  }
+
+  return '';
+};
+
+const appendUniqueCity = (list: string[] = [], candidate: any): string[] => {
+  if (!hasValidRowCity(candidate)) return list;
+  const trimmed = String(candidate).trim();
+  const lower = trimmed.toLowerCase();
+  if (list.some((c) => c.toLowerCase() === lower)) return list;
+  return [...list, trimmed];
+};
+
+const mergeCityArrays = (
+  a?: string[],
+  b?: string[],
+  singleA?: string,
+  singleB?: string
+): string[] => {
+  let out: string[] = [];
+  (a || []).forEach((c) => {
+    out = appendUniqueCity(out, c);
+  });
+  (b || []).forEach((c) => {
+    out = appendUniqueCity(out, c);
+  });
+  out = appendUniqueCity(out, singleA);
+  out = appendUniqueCity(out, singleB);
+  return out;
+};
+
+export const extractPotItemsFromRecord = (record: any): any[] => {
+  if (!record?.totalJSON) return [];
+  try {
+    const parsed =
+      typeof record.totalJSON === 'string'
+        ? JSON.parse(record.totalJSON)
+        : record.totalJSON;
+    let potItems =
+      parsed?.itiPaxItems ||
+      parsed?.items?.itiPaxItems ||
+      parsed?.items ||
+      (Array.isArray(parsed) ? parsed : []);
+    if (typeof potItems === 'string') {
+      try {
+        potItems = JSON.parse(potItems);
+      } catch {}
+    }
+    if (
+      !Array.isArray(potItems) &&
+      typeof potItems === 'object' &&
+      potItems !== null
+    ) {
+      potItems = Object.values(potItems);
+    }
+    return Array.isArray(potItems) ? potItems : [];
+  } catch {
+    return [];
+  }
+};
+
+export const parseConfirmDayMeta = (
+  totalJsonRaw: any
+): {
+  inactiveDays: number[];
+  extraDays: ExtraConfirmDayEntry[];
+  shiftCount: number;
+} => {
+  if (!totalJsonRaw) return { inactiveDays: [], extraDays: [], shiftCount: 0 };
+  try {
+    let parsed = totalJsonRaw;
+    while (typeof parsed === 'string') {
+      parsed = JSON.parse(parsed);
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { inactiveDays: [], extraDays: [], shiftCount: 0 };
+    }
+    const inactiveDays = Array.isArray(parsed.inactiveConfirmDays)
+      ? Array.from(
+          new Set(
+            parsed.inactiveConfirmDays
+              .map((d: any) => Number(d))
+              .filter((d: number) => !isNaN(d) && d > 0)
+          )
+        ).sort((a: any, b: any) => a - b)
+      : [];
+    const extraDays: ExtraConfirmDayEntry[] = Array.isArray(
+      parsed.extraConfirmDays
+    )
+      ? parsed.extraConfirmDays
+          .map((e: any) => ({
+            day: Number(e?.day),
+            date: e?.date ? String(e.date).trim() : '',
+            city: e?.city ? String(e.city).trim() : '',
+          }))
+          .filter((e: ExtraConfirmDayEntry) => !isNaN(e.day) && e.day > 0)
+      : [];
+    const shiftCount = Number(parsed.confirmDayShiftCount) || 0;
+    return { inactiveDays: inactiveDays as number[], extraDays, shiftCount };
+  } catch {
+    return { inactiveDays: [], extraDays: [], shiftCount: 0 };
+  }
+};
+
+export const computeDayPricesFromItiItems = (
+  items: any[] = []
+): Record<number, any> => {
+  const dayPrices: Record<number, any> = {};
+  if (!Array.isArray(items) || items.length === 0) return dayPrices;
+
+  items.forEach((row: any) => {
+    const day = Number(row?.day) || 1;
+    if (!dayPrices[day]) {
+      dayPrices[day] = {
+        base: 0,
+        meal: 0,
+        transport: 0,
+        activity: 0,
+        date: row?.date || '',
+        city: hasValidRowCity(row?.city) ? String(row.city).trim() : '',
+        cities: [],
+        hotelCities: [],
+        transportCities: [],
+        activityCities: [],
+        byCity: {} as Record<
+          string,
+          {
+            city: string;
+            base: number;
+            meal: number;
+            transport: number;
+            activity: number;
+          }
+        >,
+      };
+    }
+
+    const rowCity = hasValidRowCity(row?.city) ? String(row.city).trim() : '';
+    const cityKey = rowCity ? rowCity.toLowerCase() : '';
+    const ensureCityEntry = () => {
+      if (!cityKey) return null;
+      if (!dayPrices[day].byCity[cityKey]) {
+        dayPrices[day].byCity[cityKey] = {
+          city: rowCity,
+          base: 0,
+          meal: 0,
+          transport: 0,
+          activity: 0,
+        };
+      }
+      return dayPrices[day].byCity[cityKey];
+    };
+    if (rowCity) {
+      dayPrices[day].cities = appendUniqueCity(dayPrices[day].cities, rowCity);
+      if (!dayPrices[day].city) dayPrices[day].city = rowCity;
+    }
+    if (!dayPrices[day].date && row?.date) {
+      dayPrices[day].date = row.date;
+    }
+
+    const itemStr = String(
+      row?.type || row?.item || row?.name || ''
+    ).toLowerCase();
+    const isHotel =
+      itemStr.includes('hotel') ||
+      itemStr.includes('resort') ||
+      itemStr.includes('camp') ||
+      itemStr.includes('homestay') ||
+      !!row?.hotels ||
+      !!row?.savedRoomsMatrix?.length;
+    const isTransport =
+      !isHotel &&
+      (itemStr.includes('transport') ||
+        itemStr.includes('car') ||
+        itemStr.includes('vehicle') ||
+        !!row?.savedVehiclesFleet?.length);
+    const isActivity =
+      !isHotel &&
+      !isTransport &&
+      (itemStr.includes('activity') ||
+        itemStr.includes('riding') ||
+        !!row?.activities ||
+        !!row?.savedActivities?.length);
+
+    if (isHotel) {
+      dayPrices[day].hasHotel = true;
+      if (rowCity) {
+        dayPrices[day].hotelCity = rowCity;
+        dayPrices[day].hotelCities = appendUniqueCity(
+          dayPrices[day].hotelCities,
+          rowCity
+        );
+      }
+      let addBase = 0;
+      let addMeal = 0;
+      if (row?.savedRoomsMatrix?.length > 0) {
+        const { roomTotal, mealTotal, discountTotal, increaseTotal } =
+          computeHotelRoomsMatrixTotals(row.savedRoomsMatrix);
+        addBase = Math.max(0, roomTotal - discountTotal + increaseTotal);
+        addMeal = mealTotal;
+      } else {
+        addBase = Math.max(
+          0,
+          (parseFloat(row?.price || 0) || 0) -
+            Math.max(0, parseFloat(row?.roomDiscount || 0) || 0) +
+            Math.max(0, parseFloat(row?.roomIncrease || 0) || 0)
+        );
+        addMeal = parseFloat(row?.mealPrice || 0) || 0;
+      }
+      dayPrices[day].base += addBase;
+      dayPrices[day].meal += addMeal;
+      const cEntry = ensureCityEntry();
+      if (cEntry) {
+        cEntry.base += addBase;
+        cEntry.meal += addMeal;
+      }
+    } else if (isTransport) {
+      dayPrices[day].hasTransport = true;
+      if (rowCity) {
+        dayPrices[day].transportCity = rowCity;
+        dayPrices[day].transportCities = appendUniqueCity(
+          dayPrices[day].transportCities,
+          rowCity
+        );
+      }
+      const t = computeItineraryRowTotals(row);
+      dayPrices[day].transport += t.transportNet;
+      if (t.activityNet > 0) dayPrices[day].activity += t.activityNet;
+      const cEntry = ensureCityEntry();
+      if (cEntry) {
+        cEntry.transport += t.transportNet;
+        if (t.activityNet > 0) cEntry.activity += t.activityNet;
+      }
+    } else if (isActivity) {
+      dayPrices[day].hasActivity = true;
+      if (rowCity) {
+        dayPrices[day].activityCity = rowCity;
+        dayPrices[day].activityCities = appendUniqueCity(
+          dayPrices[day].activityCities,
+          rowCity
+        );
+      }
+      const addAct = computeItineraryRowTotals(row).activityNet;
+      dayPrices[day].activity += addAct;
+      const cEntry = ensureCityEntry();
+      if (cEntry) {
+        cEntry.activity += addAct;
+      }
+    }
+  });
+
+  return dayPrices;
+};
+
+export const getSectionCityList = (
+  sectionItems: any[] = [],
+  potentialDayEntry?: any,
+  category?: 'hotel' | 'transport' | 'activity'
+): string[] => {
+  let out: string[] = [];
+  (sectionItems || []).forEach((item: any) => {
+    out = appendUniqueCity(out, item?.city_name);
+    out = appendUniqueCity(out, item?.parsed?.city);
+  });
+
+  const potCities =
+    category === 'hotel'
+      ? mergeCityArrays(
+          potentialDayEntry?.hotelCities,
+          [],
+          potentialDayEntry?.hotelCity
+        )
+      : category === 'transport'
+      ? mergeCityArrays(
+          potentialDayEntry?.transportCities,
+          [],
+          potentialDayEntry?.transportCity
+        )
+      : category === 'activity'
+      ? mergeCityArrays(
+          potentialDayEntry?.activityCities,
+          [],
+          potentialDayEntry?.activityCity
+        )
+      : mergeCityArrays(potentialDayEntry?.cities, [], potentialDayEntry?.city);
+
+  return mergeCityArrays(out, potCities);
+};
+
+export interface SectionCityCard {
+  cityName: string;
+  cardKey: string;
+  items: any[];
+  potPrices: any;
+}
+
+export const buildSectionCityCards = (
+  sectionItems: any[] = [],
+  potentialDayEntry?: any,
+  category?: 'hotel' | 'transport' | 'activity'
+): SectionCityCard[] => {
+  const cities = getSectionCityList(sectionItems, potentialDayEntry, category);
+  const hasSectionFromPot =
+    category === 'hotel'
+      ? !!(
+          potentialDayEntry?.hasHotel ||
+          potentialDayEntry?.hotelCity ||
+          (potentialDayEntry?.hotelCities?.length || 0) > 0 ||
+          (potentialDayEntry?.base || 0) > 0
+        )
+      : category === 'transport'
+      ? !!(
+          potentialDayEntry?.hasTransport ||
+          potentialDayEntry?.transportCity ||
+          (potentialDayEntry?.transportCities?.length || 0) > 0 ||
+          (potentialDayEntry?.transport || 0) > 0
+        )
+      : !!(
+          potentialDayEntry?.hasActivity ||
+          potentialDayEntry?.activityCity ||
+          (potentialDayEntry?.activityCities?.length || 0) > 0 ||
+          (potentialDayEntry?.activity || 0) > 0
+        );
+
+  if (sectionItems.length === 0 && !hasSectionFromPot) {
+    return [];
+  }
+
+  if (cities.length === 0) {
+    return [
+      {
+        cityName: '',
+        cardKey: 'default',
+        items: sectionItems,
+        potPrices: potentialDayEntry,
+      },
+    ];
+  }
+
+  if (cities.length === 1) {
+    const onlyCity = cities[0];
+    const lower = onlyCity.toLowerCase();
+    const cityPot = potentialDayEntry?.byCity?.[lower];
+    return [
+      {
+        cityName: onlyCity,
+        cardKey: lower,
+        items: sectionItems,
+        potPrices: cityPot
+          ? { ...potentialDayEntry, ...cityPot }
+          : potentialDayEntry,
+      },
+    ];
+  }
+
+  return cities.map((cityName, idx) => {
+    const lower = cityName.toLowerCase();
+    const matched = sectionItems.filter(
+      (i: any) =>
+        String(i?.city_name || i?.parsed?.city || '')
+          .trim()
+          .toLowerCase() === lower
+    );
+    const unlabelled =
+      idx === 0
+        ? sectionItems.filter(
+            (i: any) =>
+              !hasValidRowCity(i?.city_name) && !hasValidRowCity(i?.parsed?.city)
+          )
+        : [];
+    const cityPot = potentialDayEntry?.byCity?.[lower];
+    return {
+      cityName,
+      cardKey: lower,
+      items: [...matched, ...unlabelled],
+      potPrices: cityPot
+        ? { date: potentialDayEntry?.date, ...cityPot }
+        : undefined,
+    };
+  });
+};
+
+export const getSectionDisplayCities = (
+  sectionItems: any[] = [],
+  potentialDayEntry?: any,
+  category?: 'hotel' | 'transport' | 'activity'
+): string => {
+  const list = getSectionCityList(sectionItems, potentialDayEntry, category);
+  return list.join(', ');
+};
+
+export const getDayHeaderCities = (
+  dayItems: any[] = [],
+  potentialDayEntry?: any
+): string => {
+  let out: string[] = [];
+  (dayItems || []).forEach((item: any) => {
+    out = appendUniqueCity(out, item?.city_name);
+    out = appendUniqueCity(out, item?.parsed?.city);
+  });
+  out = mergeCityArrays(
+    out,
+    [
+      ...(potentialDayEntry?.cities || []),
+      ...(potentialDayEntry?.hotelCities || []),
+      ...(potentialDayEntry?.transportCities || []),
+      ...(potentialDayEntry?.activityCities || []),
+    ],
+    potentialDayEntry?.city,
+    potentialDayEntry?.hotelCity
+  );
+  out = appendUniqueCity(out, potentialDayEntry?.transportCity);
+  out = appendUniqueCity(out, potentialDayEntry?.activityCity);
+  return out.join(', ');
+};

@@ -36,6 +36,7 @@ import { ConfirmPaymentLeadsView } from './booking/ConfirmPaymentLeadsView';
 import { FollowupLeadsView } from './booking/FollowupLeadsView';
 import { PaymentLeadsView } from './booking/PaymentLeadsView';
 import { PotentialLeadsView } from './booking/PotentialLeadsView';
+import { RequirementLeadsView } from './booking/RequirementLeadsView';
 import { BottomNavBar } from './tour/components/BottomNavBar';
 import { Header } from './tour/components/Header';
 import { fmtDate, formatAmount } from './tour/components/helpers';
@@ -108,6 +109,14 @@ export const BOOKING_CATEGORIES: BookingCategory[] = [
     description: 'Payment verified and transaction approved',
   },
   {
+    id: 'requirement',
+    label: 'Requirement',
+    displayLabel: 'Requirement',
+    icon: 'clipboard-outline',
+    statusCode: 'REQ',
+    description: 'Tour & service requirements leads',
+  },
+  {
     id: 'payment',
     label: 'Payment',
     displayLabel: 'Payment',
@@ -151,6 +160,14 @@ const getStatusBadge = (status?: string, assignStatus?: string) => {
       bg: '#E0E7FF',
       text: '#4338CA',
       icon: 'shield-checkmark-outline',
+    };
+  }
+  if (a === 'REQ') {
+    return {
+      label: 'Requirement',
+      bg: '#CCFBF1',
+      text: '#0F766E',
+      icon: 'clipboard-outline',
     };
   }
   if (a === 'PAX') {
@@ -222,6 +239,8 @@ const filterLeadsByCategory = (leads: any[], categoryId: string) => {
         return s === 'ACT' && a === 'PAX';
       case 'confirm_payment':
         return s === 'ACT' && a === 'CPY';
+      case 'requirement':
+        return s === 'ACT' && a === 'REQ';
       case 'payment':
         return s === 'ACT' && a === 'PAY';
       case 'closed':
@@ -487,6 +506,25 @@ export default function MyTripsScreen({ navigation }: any) {
       <SafeAreaView style={styles.safe}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <ConfirmPaymentLeadsView
+          onBack={() => {
+            setSelectedCategory(null);
+            setSearchQuery('');
+          }}
+          navigation={navigation}
+        />
+        <BottomNavBar activeTab="booking" navigation={navigation} />
+      </SafeAreaView>
+    );
+  }
+
+  // ========================================================
+  // 1G-B. SUB-VIEW: REQUIREMENT LEADS (ACT + REQ)
+  // ========================================================
+  if (selectedCategory?.id === 'requirement') {
+    return (
+      <SafeAreaView style={styles.safe}>
+        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <RequirementLeadsView
           onBack={() => {
             setSelectedCategory(null);
             setSearchQuery('');

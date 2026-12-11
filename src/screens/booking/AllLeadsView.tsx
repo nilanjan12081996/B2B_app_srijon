@@ -118,6 +118,9 @@ const getAssignStageBadge = (assignStatus?: string, status?: string) => {
   if (a === 'CPY') {
     return { label: 'Confirm Payment', bg: '#E0E7FF', text: '#4338CA', border: '#C7D2FE' };
   }
+  if (a === 'REQ') {
+    return { label: 'Requirement', bg: '#CCFBF1', text: '#0F766E', border: '#99F6E4' };
+  }
   if (a === 'PAX') {
     return { label: 'Confirm Pax', bg: '#F3E8FF', text: '#7E22CE', border: '#E9D5FF' };
   }
